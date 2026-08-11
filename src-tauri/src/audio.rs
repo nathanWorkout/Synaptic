@@ -1,0 +1,1 @@
+// capture micro + envoi à Whisper

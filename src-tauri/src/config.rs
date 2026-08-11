@@ -1,0 +1,1 @@
+// clé API, hotkeys, paramètres

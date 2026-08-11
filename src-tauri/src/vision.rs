@@ -1,0 +1,1 @@
+// screenshot de l'écran + encodage base64

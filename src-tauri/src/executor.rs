@@ -1,0 +1,1 @@
+// boucle principale perception → action → vérification
