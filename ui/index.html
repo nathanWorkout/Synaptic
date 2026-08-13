@@ -6,6 +6,8 @@
   <title>Synaptic</title>
 </head>
 <body>
+  <div id="transcription"></div>
+  <!--
   <script type="importmap">
   {
       "imports": {
@@ -14,8 +16,20 @@
       }
   }
   </script>
+  --> 
+  
+  <script type="importmap">
+  {
+      "imports": {
+          "three": "https://cdn.jsdelivr.net/npm/three@0.157.0/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.157.0/examples/jsm/",
+          "@tauri-apps/api/event": "https://cdn.jsdelivr.net/npm/@tauri-apps/api@2/event.js"
+      }
+  }
+  </script>
   <script type="module" src="model.js"></script>
   <canvas id="wave"></canvas>
   <script type="module" src="line.js"></script>
+  <script type="module" src="transcription.js"></script>
 </body>
 </html>
