@@ -63,15 +63,23 @@ pub fn record_and_transcribe(running: Arc<AtomicBool>, app_handle: tauri::AppHan
                 silence_frames += 1;
 
                 if silence_frames >= silence_threshold {
-                    if let Some(text) = transcribe_groq(&api_key, &speech_buffer) {
-                        let trimmed = text.trim().to_string();
-                        if !trimmed.is_empty() {
-                            app_handle.emit("transcription", trimmed).ok();
-                        }
+                if let Some(text) = transcribe_groq(&api_key, &speech_buffer) {
+                    let trimmed = text.trim().to_string();
+                    if !trimmed.is_empty() {
+                        app_handle.emit("transcription", trimmed.clone()).ok();
+
+                        let gemini_key = std::env::var("GEMINI_API_KEY").expect("GEMINI_API_KEY not set");
+                        let handle = app_handle.clone();
+                        std::thread::spawn(move || {
+                            if let Some(reply) = crate::llm::ask_gemini(&gemini_key, &trimmed) {
+                                handle.emit("gemini_reply", reply).ok();
+                            }
+                        });
                     }
-                    speech_buffer.clear();
-                    silence_frames = 0;
                 }
+                speech_buffer.clear();
+                silence_frames = 0;
+            }
             }
         }
     }

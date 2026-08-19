@@ -8,12 +8,24 @@ pub mod config;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+#[tauri::command]
+fn speak(text: String) {
+    std::process::Command::new("powershell")
+        .args(["-Command", &format!(
+            "Add-Type -AssemblyName System.Speech; (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak('{}')",
+            text.replace("'", "")
+        )])
+        .spawn()
+        .ok();
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     dotenvy::dotenv().ok();
     let running = Arc::new(AtomicBool::new(true));
 
     tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![speak])
         .setup({
             let running = running.clone();
             move |app| {
