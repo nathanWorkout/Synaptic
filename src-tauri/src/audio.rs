@@ -6,6 +6,7 @@ use std::sync::Arc;
 use webrtc_vad::{Vad, VadMode, SampleRate};
 use hound::{WavWriter, WavSpec, SampleFormat};
 use std::io::Cursor;
+use std::time::{Instant, Duration};
 
 pub fn record_and_transcribe(running: Arc<AtomicBool>, app_handle: tauri::AppHandle) {
     let host = cpal::default_host();
@@ -35,6 +36,7 @@ pub fn record_and_transcribe(running: Arc<AtomicBool>, app_handle: tauri::AppHan
     let silence_threshold = 25u32;
 
     let api_key = std::env::var("GROQ_API_KEY").expect("GROQ_API_KEY not set");
+    let mut last_gemini_call = Instant::now() - Duration::from_secs(10);
 
     while running.load(Ordering::Relaxed) {
         let raw: Vec<f32> = receive.try_iter().flatten().collect();
@@ -63,23 +65,26 @@ pub fn record_and_transcribe(running: Arc<AtomicBool>, app_handle: tauri::AppHan
                 silence_frames += 1;
 
                 if silence_frames >= silence_threshold {
-                if let Some(text) = transcribe_groq(&api_key, &speech_buffer) {
-                    let trimmed = text.trim().to_string();
-                    if !trimmed.is_empty() {
-                        app_handle.emit("transcription", trimmed.clone()).ok();
+                    if let Some(text) = transcribe_groq(&api_key, &speech_buffer) {
+                        let trimmed = text.trim().to_string();
+                        if !trimmed.is_empty() {
+                            app_handle.emit("transcription", trimmed.clone()).ok();
 
-                        let gemini_key = std::env::var("GEMINI_API_KEY").expect("GEMINI_API_KEY not set");
-                        let handle = app_handle.clone();
-                        std::thread::spawn(move || {
-                            if let Some(reply) = crate::llm::ask_gemini(&gemini_key, &trimmed) {
-                                handle.emit("gemini_reply", reply).ok();
+                            if last_gemini_call.elapsed() >= Duration::from_secs(4) {
+                                last_gemini_call = Instant::now();
+                                let gemini_key = std::env::var("GEMINI_API_KEY").expect("GEMINI_API_KEY not set");
+                                let handle = app_handle.clone();
+                                std::thread::spawn(move || {
+                                    if let Some(reply) = crate::llm::ask_gemini(&gemini_key, &trimmed) {
+                                        handle.emit("gemini_reply", reply).ok();
+                                    }
+                                });
                             }
-                        });
+                        }
                     }
+                    speech_buffer.clear();
+                    silence_frames = 0;
                 }
-                speech_buffer.clear();
-                silence_frames = 0;
-            }
             }
         }
     }
@@ -103,6 +108,11 @@ fn transcribe_groq(api_key: &str, buffer: &[f32]) -> Option<String> {
         .multipart(form)
         .send().ok()?
         .text().ok()?;
+
+    if response.contains("\"error\"") {
+        println!("[Groq] erreur: {}", response);
+        return None;
+    }
 
     Some(response)
 }
