@@ -1,12 +1,60 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use cpal::SampleFormat as SampleFormat_;
 use std::sync::mpsc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Emitter;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use webrtc_vad::{Vad, VadMode, SampleRate};
 use hound::{WavWriter, WavSpec, SampleFormat};
 use std::io::Cursor;
 use std::time::{Instant, Duration};
+
+/// En dessous de cette durée (dont ~0,5 s de silence final), c'est du bruit.
+const MIN_PHRASE_SECONDS: f32 = 0.9;
+/// Après une réponse, on peut enchaîner sans redire « Synaptic » pendant ce délai.
+const FOLLOW_UP_WINDOW: Duration = Duration::from_secs(20);
+
+/// Vrai pendant qu'une demande est traitée (IA + voix) : une seule à la fois.
+static BUSY: AtomicBool = AtomicBool::new(false);
+/// Moment où l'assistant a fini de répondre pour la dernière fois.
+static LAST_REPLY: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Le mot d'activation, tel que Whisper peut l'écrire : Synaptic, sinaptique, synaptik…
+fn contains_wake_word(text: &str) -> bool {
+    let n = crate::tools::normalize(text);
+    ["naptic", "naptiq", "naptik", "naptyc"].iter().any(|w| n.contains(w))
+}
+
+/// Décide quoi faire d'une phrase transcrite, et lance la réponse si elle s'adresse à Synaptic.
+fn handle_phrase(app_handle: &tauri::AppHandle, text: String) {
+    if crate::tools::normalize(&text).is_empty() {
+        return; // "...", ponctuation seule
+    }
+    let in_follow_up = LAST_REPLY.lock().unwrap().map_or(false, |t| t.elapsed() < FOLLOW_UP_WINDOW);
+    if !in_follow_up && !contains_wake_word(&text) {
+        println!("[Audio] ignoré (pas de « Synaptic »)");
+        return;
+    }
+    app_handle.emit("transcription", text.clone()).ok();
+
+    BUSY.store(true, Ordering::Relaxed);
+    let handle = app_handle.clone();
+    std::thread::spawn(move || {
+        let reply = crate::llm::ask(&text);
+        println!("[{}] réponse: {:?}", crate::llm::provider_name(), reply);
+        match reply {
+            Ok(reply) => {
+                handle.emit("assistant_reply", reply.clone()).ok();
+                crate::tts::speak(&reply);
+            }
+            Err(e) => {
+                handle.emit("assistant_reply", format!("⚠ {e}")).ok();
+            }
+        }
+        *LAST_REPLY.lock().unwrap() = Some(Instant::now());
+        BUSY.store(false, Ordering::Relaxed);
+    });
+}
 
 pub fn record_and_transcribe(running: Arc<AtomicBool>, app_handle: tauri::AppHandle) {
     let host = cpal::default_host();
@@ -18,14 +66,39 @@ pub fn record_and_transcribe(running: Arc<AtomicBool>, app_handle: tauri::AppHan
 
     let (send, receive) = mpsc::channel::<Vec<f32>>();
 
-    let stream = device.build_input_stream(
-        &config.into(),
-        move |data: &[f32], _| { send.send(data.to_vec()).ok(); },
-        move |err| eprintln!("{}", err),
-        None
-    ).expect("stream error");
+    // Sous Linux (PipeWire/ALSA) le micro n'envoie pas forcément du f32 :
+    // on convertit tout en f32 entre -1.0 et 1.0.
+    let err_fn = |err: cpal::StreamError| eprintln!("[Audio] {}", err);
+    let stream_config: cpal::StreamConfig = config.clone().into();
+    let sample_format = config.sample_format();
+    let stream = match sample_format {
+        SampleFormat_::F32 => device.build_input_stream(
+            &stream_config,
+            move |data: &[f32], _| { send.send(data.to_vec()).ok(); },
+            err_fn, None),
+        SampleFormat_::I16 => device.build_input_stream(
+            &stream_config,
+            move |data: &[i16], _| {
+                send.send(data.iter().map(|&s| s as f32 / 32768.0).collect()).ok();
+            },
+            err_fn, None),
+        SampleFormat_::U16 => device.build_input_stream(
+            &stream_config,
+            move |data: &[u16], _| {
+                send.send(data.iter().map(|&s| (s as f32 - 32768.0) / 32768.0).collect()).ok();
+            },
+            err_fn, None),
+        SampleFormat_::I32 => device.build_input_stream(
+            &stream_config,
+            move |data: &[i32], _| {
+                send.send(data.iter().map(|&s| s as f32 / 2147483648.0).collect()).ok();
+            },
+            err_fn, None),
+        other => panic!("format audio du micro non supporté: {other:?}"),
+    }.expect("stream error");
 
     stream.play().unwrap();
+    println!("[Audio] micro: {:?} ({} Hz, {} canaux, {:?})", device.name().ok(), sample_rate, channels, sample_format);
 
     let mut vad = Vad::new_with_rate_and_mode(SampleRate::Rate16kHz, VadMode::LowBitrate);
     let frame_size = 320usize;
@@ -36,12 +109,19 @@ pub fn record_and_transcribe(running: Arc<AtomicBool>, app_handle: tauri::AppHan
     let silence_threshold = 25u32;
 
     let api_key = std::env::var("GROQ_API_KEY").expect("GROQ_API_KEY not set");
-    let mut last_gemini_call = Instant::now() - Duration::from_secs(10);
 
     while running.load(Ordering::Relaxed) {
         let raw: Vec<f32> = receive.try_iter().flatten().collect();
         if raw.is_empty() {
             std::thread::sleep(std::time::Duration::from_millis(10));
+            continue;
+        }
+
+        // Pendant que l'assistant parle, on jette l'audio du micro.
+        if crate::tts::SPEAKING.load(Ordering::Relaxed) {
+            vad_buffer.clear();
+            speech_buffer.clear();
+            silence_frames = 0;
             continue;
         }
 
@@ -65,21 +145,17 @@ pub fn record_and_transcribe(running: Arc<AtomicBool>, app_handle: tauri::AppHan
                 silence_frames += 1;
 
                 if silence_frames >= silence_threshold {
-                    if let Some(text) = transcribe_groq(&api_key, &speech_buffer) {
-                        let trimmed = text.trim().to_string();
-                        if !trimmed.is_empty() {
-                            app_handle.emit("transcription", trimmed.clone()).ok();
-
-                            if last_gemini_call.elapsed() >= Duration::from_secs(4) {
-                                last_gemini_call = Instant::now();
-                                let gemini_key = std::env::var("GEMINI_API_KEY").expect("GEMINI_API_KEY not set");
-                                let handle = app_handle.clone();
-                                std::thread::spawn(move || {
-                                    if let Some(reply) = crate::llm::ask_gemini(&gemini_key, &trimmed) {
-                                        handle.emit("gemini_reply", reply).ok();
-                                    }
-                                });
-                            }
+                    let seconds = speech_buffer.len() as f32 / 16000.0;
+                    if seconds < MIN_PHRASE_SECONDS {
+                        // Bruit très court (clic, souffle) : inutile de gaspiller le quota Groq.
+                    } else if BUSY.load(Ordering::Relaxed) {
+                        println!("[Audio] ignoré: une demande est déjà en cours");
+                    } else {
+                        println!("[Audio] phrase détectée ({seconds:.1}s), envoi à Groq…");
+                        if let Some(text) = transcribe_groq(&api_key, &speech_buffer) {
+                            let trimmed = text.trim().to_string();
+                            println!("[Groq] transcrit: {:?}", trimmed);
+                            handle_phrase(&app_handle, trimmed);
                         }
                     }
                     speech_buffer.clear();

@@ -34,3 +34,36 @@ canvas {
     text-shadow: 0 0 20px rgba(68, 136, 255, 0.5);
     pointer-events: none;
 }
+
+#provider-switch {
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    z-index: 200;
+    display: flex;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 999px;
+    background: rgba(10, 20, 50, 0.6);
+    border: 1px solid rgba(68, 136, 255, 0.25);
+    font-family: sans-serif;
+}
+
+#provider-switch button {
+    border: none;
+    border-radius: 999px;
+    padding: 6px 14px;
+    background: transparent;
+    color: rgba(68, 136, 255, 0.7);
+    font-size: 13px;
+    cursor: pointer;
+}
+
+#provider-switch button:hover {
+    color: rgba(68, 136, 255, 1);
+}
+
+#provider-switch button.active {
+    background: rgba(68, 136, 255, 0.9);
+    color: #020408;
+}

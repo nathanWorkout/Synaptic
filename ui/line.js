@@ -52,6 +52,8 @@ SHOW_AVERAGE = true,
 
 window.addEventListener('load', initialize, false);
 window.addEventListener('resize', resizeHandler, false);
+// WebKit peut démarrer l'AudioContext en pause : on le relance au premier clic (bouton Démarrer).
+document.addEventListener('click', () => { if (actx && actx.state === 'suspended') actx.resume(); });
 
 function initialize() {
     if (!AudioContext) return;

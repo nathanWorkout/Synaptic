@@ -5,15 +5,22 @@
   <link rel="stylesheet" href="style.css">
   <title>Synaptic</title>
 </head>
-<body onclick="document.body.onclick=null">
+<body>
   <div id="transcription"></div>
+
+  <!-- Choix du « cerveau » : Gemini (gratuit) ou ChatGPT (OpenAI) -->
+  <div id="provider-switch">
+    <button data-provider="gemini">Gemini · gratuit</button>
+    <button data-provider="openai">ChatGPT</button>
+  </div>
   
   <script type="importmap">
   {
       "imports": {
           "three": "https://cdn.jsdelivr.net/npm/three@0.157.0/build/three.module.js",
           "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.157.0/examples/jsm/",
-          "@tauri-apps/api/event": "https://cdn.jsdelivr.net/npm/@tauri-apps/api@2/event.js"
+          "@tauri-apps/api/event": "https://cdn.jsdelivr.net/npm/@tauri-apps/api@2/event.js",
+          "@tauri-apps/api/core": "https://cdn.jsdelivr.net/npm/@tauri-apps/api@2/core.js"
       }
   }
   </script>
@@ -21,8 +28,6 @@
   <canvas id="wave"></canvas>
   <script type="module" src="line.js"></script>
   <script type="module" src="transcription.js"></script>
-  <button id="start" onclick="document.getElementById('start').style.display='none'; window.__ready=true">
-    Démarrer
-    </button>
+  <script type="module" src="provider.js"></script>
 </body>
 </html>
