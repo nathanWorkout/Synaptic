@@ -77,6 +77,95 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
             }),
         ),
         (
+            "lister_fenetres",
+            "Liste les fenêtres ouvertes (application — titre), en indiquant la fenêtre active.",
+            json!({ "type": "object", "properties": {} }),
+        ),
+        (
+            "fenetre",
+            "Agit sur une fenêtre : la mettre au premier plan (activer), la fermer, la réduire, la basculer en \
+             plein écran, maximiser, ou toujours au premier plan. 'nom' = morceau du nom de l'application ou \
+             du titre (ex: 'firefox', 'discord', 'dolphin'), ou 'active' pour la fenêtre actuelle. \
+             Avant de taper du texte dans une application, active sa fenêtre.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["activer", "fermer", "reduire", "plein_ecran", "maximiser", "toujours_devant"] },
+                    "nom": { "type": "string" }
+                },
+                "required": ["action", "nom"]
+            }),
+        ),
+        (
+            "taper_texte",
+            "Tape un texte dans la fenêtre active (là où se trouve le curseur). Mettre terminal=true si la \
+             fenêtre active est un terminal (Konsole). Ne tape jamais de commande dangereuse dans un terminal.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "texte": { "type": "string" },
+                    "terminal": { "type": "boolean" }
+                },
+                "required": ["texte", "terminal"]
+            }),
+        ),
+        (
+            "touches",
+            "Appuie sur une touche ou une combinaison dans la fenêtre active. Exemples : 'enter', 'ctrl+t' \
+             (nouvel onglet), 'ctrl+l' (barre d'adresse), 'ctrl+w', 'alt+tab', 'f11', 'esc', 'super', \
+             'volumeup', 'volumedown', 'mute', 'playpause', 'next', 'previous'. \
+             Astuce : sur YouTube, '/' place le curseur dans la barre de recherche.",
+            json!({
+                "type": "object",
+                "properties": { "combinaison": { "type": "string" } },
+                "required": ["combinaison"]
+            }),
+        ),
+        (
+            "clic_souris",
+            "Clique avec la souris à l'endroit où se trouve le pointeur.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "bouton": { "type": "string", "enum": ["gauche", "droit", "milieu"] },
+                    "double": { "type": "boolean" }
+                },
+                "required": ["bouton", "double"]
+            }),
+        ),
+        (
+            "defiler",
+            "Fait défiler la page avec la molette de la souris.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "direction": { "type": "string", "enum": ["haut", "bas"] },
+                    "crans": { "type": "integer", "description": "1 à 30, 5 par défaut" }
+                },
+                "required": ["direction", "crans"]
+            }),
+        ),
+        (
+            "attendre",
+            "Attend quelques secondes (1 à 5), par exemple qu'une application ou une page ait fini de s'ouvrir \
+             avant de taper du texte dedans.",
+            json!({
+                "type": "object",
+                "properties": { "secondes": { "type": "number" } },
+                "required": ["secondes"]
+            }),
+        ),
+        (
+            "recherche_web",
+            "Cherche une information à jour sur internet (actualité, météo, prix, horaires, résultats sportifs, \
+             sorties, tout ce qui peut avoir changé récemment) et renvoie un court résumé.",
+            json!({
+                "type": "object",
+                "properties": { "question": { "type": "string", "description": "La question complète, avec le lieu/la date si utile" } },
+                "required": ["question"]
+            }),
+        ),
+        (
             "chercher_paquet",
             "Cherche un logiciel à installer sur Fedora, dans les dépôts dnf et sur Flathub. \
              Indique aussi s'il est déjà installé. À utiliser AVANT installer_paquet pour trouver le nom exact \
@@ -116,6 +205,7 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
 /// Exécute un outil et renvoie un résultat texte destiné à l'IA.
 pub fn execute(name: &str, args: &Value) -> String {
     let s = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let b = |k: &str| args.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
     let result = match name {
         "trouver_dossier" => trouver_dossier(&s("nom")),
         "lister_dossier" => lister_dossier(&s("chemin")),
@@ -124,6 +214,18 @@ pub fn execute(name: &str, args: &Value) -> String {
         "ouvrir_url" => ouvrir_url(&s("url")),
         "lancer_app" => lancer_app(&s("nom")),
         "chercher_paquet" => chercher_paquet(&s("nom")),
+        "recherche_web" => crate::llm::web_search(&s("question")),
+        "lister_fenetres" => crate::windows::list(),
+        "fenetre" => crate::windows::act(&s("action"), &s("nom")),
+        "taper_texte" => crate::input::type_text(&s("texte"), b("terminal")),
+        "touches" => crate::input::press_combo(&s("combinaison")),
+        "clic_souris" => crate::input::click(&s("bouton"), b("double")),
+        "defiler" => crate::input::scroll(&s("direction"), args.get("crans").and_then(|v| v.as_i64()).unwrap_or(5)),
+        "attendre" => {
+            let secs = args.get("secondes").and_then(|v| v.as_f64()).unwrap_or(1.0).clamp(0.2, 5.0);
+            std::thread::sleep(std::time::Duration::from_secs_f64(secs));
+            Ok(format!("attendu {secs} s"))
+        }
         "installer_paquet" => installer_paquet(&s("source"), &s("nom")),
         other => Err(format!("outil inconnu: {other}")),
     };
@@ -308,7 +410,12 @@ fn lancer_app(nom: &str) -> Result<String, String> {
     }
     let (_, id, display) = best.ok_or_else(|| format!("aucune application '{nom}' trouvée"))?;
     spawn_detached(Command::new("gtk-launch").arg(&id))?;
-    Ok(format!("lancé: {display}"))
+    // On attend que la fenêtre apparaisse et on la met au premier plan, pour pouvoir taper dedans ensuite.
+    let short_id = id.rsplit('.').next().unwrap_or(&id).to_string();
+    match crate::windows::wait_and_activate(&[&display, &short_id, nom], 10) {
+        Some(w) => Ok(format!("lancé et au premier plan: {w}")),
+        None => Ok(format!("lancé: {display} (fenêtre pas encore visible, attends un peu avant de taper)")),
+    }
 }
 
 // ---------- installation de logiciels ----------

@@ -6,6 +6,8 @@ pub mod executor;
 pub mod config;
 pub mod tts;
 pub mod tools;
+pub mod input;
+pub mod windows;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;

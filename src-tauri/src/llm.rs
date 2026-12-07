@@ -215,3 +215,60 @@ pub fn ask_openai(api_key: &str, history: &[(String, String)], user_text: &str) 
     }
     Err("OpenAI: trop d'actions enchaînées".into())
 }
+
+// ---------------------------------------------------------------- Recherche web
+
+/// Recherche sur internet (actualité, météo, prix…) et renvoie un court résumé.
+/// Mode ChatGPT : outil web_search d'OpenAI. Mode Gemini : recherche Google
+/// (souvent absente du quota gratuit : on le dit simplement).
+pub fn web_search(question: &str) -> Result<String, String> {
+    let client = Client::new();
+    if USE_OPENAI.load(Ordering::Relaxed) {
+        let key = std::env::var("OPENAI_API_KEY").map_err(|_| "OPENAI_API_KEY manquante".to_string())?;
+        let model = std::env::var("OPENAI_MODEL").unwrap_or_else(|_| "gpt-5-mini".to_string());
+        let mut body = json!({
+            "model": model,
+            "tools": [{ "type": "web_search" }],
+            "instructions": "Cherche sur le web et réponds en français, en 2 à 3 phrases factuelles, sans liens ni markdown.",
+            "input": question
+        });
+        if model.starts_with("gpt-5") || model.starts_with('o') {
+            body["reasoning"] = json!({ "effort": "low" });
+        }
+        let r = client
+            .post("https://api.openai.com/v1/responses")
+            .bearer_auth(key)
+            .json(&body)
+            .send().map_err(|e| e.to_string())?
+            .json::<Value>().map_err(|e| e.to_string())?;
+        if let Some(err) = r.get("error").filter(|e| !e.is_null()) {
+            return Err(err["message"].as_str().unwrap_or("erreur").to_string());
+        }
+        let text: Vec<String> = r["output"].as_array().into_iter().flatten()
+            .filter(|o| o["type"] == "message")
+            .flat_map(|o| o["content"].as_array().cloned().unwrap_or_default())
+            .filter_map(|c| c["text"].as_str().map(String::from))
+            .collect();
+        let text = text.join(" ").trim().to_string();
+        if text.is_empty() { Err("aucun résultat".into()) } else { Ok(text) }
+    } else {
+        let key = std::env::var("GEMINI_API_KEY").map_err(|_| "GEMINI_API_KEY manquante".to_string())?;
+        let model = std::env::var("GEMINI_MODEL").unwrap_or_else(|_| "gemini-flash-lite-latest".to_string());
+        let r = client
+            .post(format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"))
+            .header("x-goog-api-key", key)
+            .json(&json!({
+                "contents": [{ "parts": [{ "text": format!("Réponds en français en 2 à 3 phrases factuelles : {question}") }] }],
+                "tools": [{ "google_search": {} }]
+            }))
+            .send().map_err(|e| e.to_string())?
+            .json::<Value>().map_err(|e| e.to_string())?;
+        if r.get("error").is_some() {
+            return Err("la recherche web n'est pas disponible en mode gratuit (quota Gemini). \
+                        Passe en mode ChatGPT pour chercher sur internet.".into());
+        }
+        r["candidates"][0]["content"]["parts"][0]["text"].as_str()
+            .map(|t| t.trim().to_string())
+            .ok_or_else(|| "aucun résultat".into())
+    }
+}
