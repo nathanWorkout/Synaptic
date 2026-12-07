@@ -224,7 +224,13 @@ pub fn run() {
     tauri::Builder::default()
         // Une seule instance : `Synaptic --ecouter` (raccourci clavier) parle à celle qui tourne déjà.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            if argv.iter().any(|a| a == "--ecouter") {
+            if let Some(i) = argv.iter().position(|a| a == "--dire") {
+                // `Synaptic --dire "ouvre Firefox"` : comme si tu l'avais dit à voix haute.
+                let text = argv[i + 1..].join(" ");
+                if let Err(e) = audio::submit_text(text) {
+                    status::push("error", &e, None, false);
+                }
+            } else if argv.iter().any(|a| a == "--ecouter") {
                 audio::listen_now();
             } else {
                 show_window(app);

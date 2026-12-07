@@ -158,7 +158,25 @@ const READ_PAGE_JS: &str = r#"(() => {
 })()"#;
 
 pub fn read_page() -> Result<String, String> {
-    with_tab(|b, tab| b.eval_string(tab, READ_PAGE_JS))
+    let page = with_tab(|b, tab| b.eval_string(tab, READ_PAGE_JS))?;
+    if is_bot_check(&page) {
+        return Ok(format!(
+            "STOP : la page affiche une vérification anti-robot (Cloudflare, captcha). \
+             Tu ne dois pas essayer de la passer. Arrête-toi et dis à l'utilisateur de cocher \
+             lui-même la case dans Firefox, puis de te redemander.\n\n{page}"
+        ));
+    }
+    Ok(page)
+}
+
+/// Page de vérification « êtes-vous humain ? » (Cloudflare, captcha…).
+fn is_bot_check(page: &str) -> bool {
+    // On ne regarde que le début (titre + premiers éléments) : un article qui parle de captcha n'est pas un captcha.
+    let p: String = page.chars().take(800).collect::<String>().to_lowercase();
+    ["vérifiez que vous êtes humain", "verify you are human", "vérification de sécurité en cours",
+     "checking your browser", "titre: just a moment", "titre: un instant…"]
+        .iter()
+        .any(|m| p.contains(m))
 }
 
 /// Récupère l'élément n°`n` (numéroté par read_page) et le fait défiler à l'écran.
