@@ -52,6 +52,25 @@ SHOW_AVERAGE = true,
 
 window.addEventListener('load', initialize, false);
 window.addEventListener('resize', resizeHandler, false);
+// Fenêtre cachée : on coupe la capture micro de la page (Rust garde son propre micro),
+// et on la reprend quand la fenêtre réapparaît.
+var micStream = null, micSource = null;
+window.addEventListener('synaptic:visibility', e => {
+    if (!actx || !gainNode) return;
+    if (!e.detail) {
+        if (micStream) micStream.getTracks().forEach(t => t.stop());
+        if (micSource) micSource.disconnect();
+        micStream = micSource = null;
+        actx.suspend();
+    } else if (!micStream) {
+        actx.resume();
+        navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
+            micStream = stream;
+            micSource = actx.createMediaStreamSource(stream);
+            micSource.connect(gainNode);
+        }).catch(err => console.error('Micro non autorisé :', err));
+    }
+});
 // WebKit peut démarrer l'AudioContext en pause : on le relance au premier clic (bouton Démarrer).
 document.addEventListener('click', () => { if (actx && actx.state === 'suspended') actx.resume(); });
 
@@ -73,8 +92,9 @@ function initialize() {
         analyser.maxDecibels = -30;
         analyser.smoothingTimeConstant = 0.8;
 
-        const source = actx.createMediaStreamSource(stream);
-        source.connect(gainNode);
+        micStream = stream;
+        micSource = actx.createMediaStreamSource(stream);
+        micSource.connect(gainNode);
         gainNode.connect(analyser);
 
         frequencyDataLength = analyser.frequencyBinCount;
@@ -101,6 +121,7 @@ function getAvg(values) {
 function animate() {
     if (!playing) return;
     window.requestAnimationFrame(animate);
+    if (document.hidden || window.synapticHidden) return; // fenêtre cachée : on ne dessine rien
     analyser.getByteFrequencyData(frequencyData);
     analyser.getByteTimeDomainData(timeData);
     avg = getAvg([].slice.call(frequencyData)) * gainNode.gain.value;

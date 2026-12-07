@@ -140,6 +140,7 @@ fn show_window(app: &AppHandle) {
         w.show().ok();
         w.set_focus().ok();
     }
+    status::emit("window_visible", true);
 }
 
 fn build_tray(app: &tauri::App) -> tauri::Result<()> {
@@ -289,6 +290,7 @@ pub fn run() {
                 tauri::WindowEvent::CloseRequested { api, .. } => {
                     api.prevent_close();
                     window.hide().ok();
+                    status::emit("window_visible", false);
                 }
                 tauri::WindowEvent::Destroyed => running.store(false, Ordering::Relaxed),
                 _ => {}

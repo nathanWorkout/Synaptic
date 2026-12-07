@@ -78,6 +78,7 @@ pointsMesh();
 
 function animate() {
     requestAnimationFrame(animate);
+    if (document.hidden || window.synapticHidden) return; // fenêtre cachée : on ne dessine rien
 
     camera_move();
 

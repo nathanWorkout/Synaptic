@@ -72,6 +72,18 @@ pub fn submit_text(text: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Bruit transcrit (musique, silence, hallucinations classiques de Whisper) : jamais envoyé à l'IA.
+fn is_noise(text: &str) -> bool {
+    let t = text.trim();
+    let n = crate::tools::normalize(t);
+    let letters = n.chars().filter(|c| c.is_alphabetic()).count();
+    letters < 2
+        || (t.starts_with('[') || t.starts_with('(') || t.starts_with('*')) && t.len() < 40
+        || ["sous titres", "sous-titres", "merci d avoir regarde", "abonnez vous", "amara org", "musique"]
+            .iter()
+            .any(|h| n.contains(h) && letters < 60)
+}
+
 fn in_follow_up() -> bool {
     let window = Duration::from_secs(settings::get().follow_up_seconds);
     LAST_REPLY.lock().unwrap().map_or(false, |t| t.elapsed() < window)
@@ -114,7 +126,17 @@ fn on_phrase(segment: Vec<f32>) {
         return;
     }
 
-    let direct = LISTEN_NOW.load(Ordering::Relaxed) || in_follow_up();
+    let asked = LISTEN_NOW.load(Ordering::Relaxed);
+    let direct = asked || in_follow_up();
+    // Fenêtre d'enchaînement : on vérifie quand même en local que c'est bien de la parole,
+    // pour que la musique ou la télé ne déclenchent ni Groq ni l'IA.
+    if !asked && direct && local_on {
+        let local = wake::transcribe(&segment).unwrap_or_default();
+        if is_noise(&local) {
+            println!("[Audio] bruit ignoré : {local:?}");
+            return;
+        }
+    }
     if !direct && local_on {
         let local = wake::transcribe(&segment).unwrap_or_default();
         println!("[Wake] local: {local:?}");
@@ -139,7 +161,7 @@ fn on_phrase(segment: Vec<f32>) {
             Err(e) => {
                 status::push("error", &format!("Transcription impossible : {e}"), None, false);
             }
-            Ok(t) if crate::tools::normalize(&t).is_empty() => {}
+            Ok(t) if is_noise(&t) => println!("[Audio] bruit ignoré : {t:?}"),
             Ok(t) if !direct && !wake::contains_wake_word(&t) => {
                 println!("[Audio] ignoré (pas de « Synaptic ») : {t:?}");
             }

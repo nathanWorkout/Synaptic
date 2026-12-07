@@ -144,7 +144,7 @@ pub fn transcribe(samples: &[f32]) -> Option<String> {
     let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
     params.set_language(Some("fr"));
     params.set_initial_prompt("Synaptic");
-    params.set_n_threads(std::thread::available_parallelism().map(|n| n.get().min(6) as i32).unwrap_or(4));
+    params.set_n_threads(std::thread::available_parallelism().map(|n| n.get().min(4) as i32).unwrap_or(4));
     params.set_no_context(true);
     params.set_single_segment(true);
     params.set_print_progress(false);

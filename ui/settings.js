@@ -286,6 +286,13 @@ listen('update_progress', e => {
     if (p.percent != null) $('update-bar').firstElementChild.style.width = p.percent + '%';
     if (p.done) $('update-btn').textContent = 'Redémarrage…';
 });
+// Fenêtre cachée dans la barre système : les animations se mettent en pause (économie de CPU).
+function setHidden(h) {
+    window.synapticHidden = h;
+    window.dispatchEvent(new CustomEvent('synaptic:visibility', { detail: !h }));
+}
+listen('window_visible', e => setHidden(!e.payload));
+window.__TAURI__.window?.getCurrentWindow().isVisible().then(v => setHidden(!v)).catch(() => {});
 window.addEventListener('synaptic:settings', e => { if (S) S.settings = e.detail; });
 
 invoke('get_state').then(state => {
