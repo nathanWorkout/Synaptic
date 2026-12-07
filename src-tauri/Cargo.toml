@@ -26,6 +26,6 @@ hound = "3.5"
 cpal = "0.15"
 webrtc-vad = "0.4"
 tungstenite = "0.24"
+whisper-rs = "0.16"
+tauri-plugin-single-instance = "2"
 
-[target.'cfg(target_os = "linux")'.dependencies]
-webkit2gtk = "2.0"

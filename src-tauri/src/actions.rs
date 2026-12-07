@@ -1,1 +1,0 @@
-// définition des actions (clic, reccherches, ouvre app...)

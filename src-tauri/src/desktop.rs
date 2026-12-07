@@ -45,7 +45,18 @@ pub fn read(application: Option<&str>) -> Result<String, String> {
     Ok(format!("({label})\n{out}"))
 }
 
+/// Libellé de l'élément n d'après le cache écrit par app_lire.
+fn cached_label(n: u64) -> String {
+    let cache = std::path::PathBuf::from(std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into()))
+        .join("synaptic-a11y.json");
+    std::fs::read_to_string(cache).ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v["items"].get(n.saturating_sub(1) as usize).and_then(|i| i["label"].as_str().map(String::from)))
+        .unwrap_or_default()
+}
+
 pub fn click(n: u64) -> Result<String, String> {
+    crate::guard::check(&cached_label(n))?;
     run_script(&["click", &n.to_string()])
 }
 

@@ -1,89 +1,177 @@
-body {
-    margin: 0;
-    background: linear-gradient(to top, #060b14, #020408);
-    height: 100vh;
-}
+/* VOICE   outil du quotidien, calme, toujours présent
+   IDEA    une préparation de neurone sous le microscope : fluorescence la nuit, lame colorée le jour
+   PICTURE le neurone vivant, qui respire, écoute, réfléchit (influx vers le corps) et parle (influx vers l'extérieur)
+   COLOUR  nuit : noir de microscope, vert fluorescent, magenta ; jour : lame rosée, violet hématoxyline, rose éosine
+   TYPE    Manrope 800 pour l'état, Manrope 400-600 pour le reste
+   LAYOUT  scène du neurone à gauche (état + légende + commandes), panneau Journal / Réglages à droite ; empilés sous 760 px */
 
-canvas {
-    position: fixed;
-    top: 0;
-    left: 0;
-}
+@font-face{font-family:Manrope;src:url(fonts/manrope-latin.woff2) format("woff2");font-weight:400 800;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2212}
+@font-face{font-family:Manrope;src:url(fonts/manrope-latin-ext.woff2) format("woff2");font-weight:400 800;unicode-range:U+0100-024F,U+0259,U+1E00-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
 
-#wave {
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    z-index: 10;
-    pointer-events: none; 
+:root{
+  color-scheme:light dark;
+  --bg:light-dark(#f6f1ef,#060808);
+  --stage:light-dark(#fbf7f5,#040606);
+  --panel:light-dark(#ffffff,#0d1211);
+  --raise:light-dark(#f3ecee,#141b1a);
+  --edge:light-dark(#e6d9df,#1f2a28);
+  --ink:light-dark(#1e1526,#e7f1ec);
+  --ink-2:light-dark(#5f4f68,#93a8a0);
+  --cell:light-dark(#4a2f8e,#38e08a);
+  --cell-soft:light-dark(#4a2f8e26,#38e08a26);
+  --stain:light-dark(#d93f78,#ff4fa6);
+  --stain-soft:light-dark(#d93f7822,#ff4fa622);
+  --warn:light-dark(#b4232f,#ff6b5e);
+  --on-cell:light-dark(#ffffff,#03140b);
+  --radius:14px;
 }
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Manrope,system-ui,sans-serif;overflow:hidden;-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--stain);outline-offset:2px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+code{font:13px/1.4 ui-monospace,"JetBrains Mono",monospace;background:var(--raise);padding:2px 6px;border-radius:6px}
+[hidden]{display:none!important}
 
-#transcription {
-    position: fixed;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    z-index: 100;
-    color: rgba(68, 136, 255, 0.9);
-    font-family: sans-serif;
-    font-size: 16px;
-    text-align: center;
-    max-width: 300px;
-    text-shadow: 0 0 20px rgba(68, 136, 255, 0.5);
-    pointer-events: none;
+/* ---------- mise en page ---------- */
+.app{display:grid;grid-template-columns:minmax(0,1fr) 380px;height:100%}
+.stage{position:relative;display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;background:var(--stage);overflow:hidden}
+.panel{display:grid;grid-template-rows:auto minmax(0,1fr);background:var(--panel);border-left:1px solid var(--edge);height:100%;overflow:hidden}
+
+/* ---------- en-tête de la scène ---------- */
+.stage-head{display:flex;justify-content:space-between;align-items:center;padding:18px 24px 0;gap:12px;z-index:2}
+.brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:17px;letter-spacing:-.01em}
+.brand svg{width:24px;height:24px;fill:var(--cell);stroke:var(--cell);stroke-width:1.6;stroke-linecap:round}
+.chips{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.chip{font-size:12.5px;font-weight:600;padding:5px 11px;border-radius:99px;background:var(--raise);color:var(--ink-2);border:1px solid var(--edge);white-space:nowrap}
+.chip-mode[data-provider=openai]{color:var(--stain);border-color:color-mix(in srgb,var(--stain) 40%,transparent)}
+
+/* ---------- le neurone ---------- */
+.neuron{position:relative;min-height:220px}
+.neuron canvas{position:absolute;inset:0;width:100%;height:100%}
+
+/* ---------- légende ---------- */
+.caption{padding:0 clamp(20px,5vw,56px) 8px;text-align:left;max-width:760px;width:100%;justify-self:center}
+.status-title{margin:0;font-weight:800;font-size:clamp(28px,3.6vw,40px);line-height:1.05;letter-spacing:-.025em}
+.status-detail{margin:6px 0 0;color:var(--ink-2);font-size:15px;min-height:1.5em}
+.heard{margin:14px 0 0;color:var(--ink-2);font-size:15px}
+.heard::before{content:"Toi : ";font-weight:700}
+.reply{margin:6px 0 0;font-size:19px;line-height:1.45;font-weight:500;max-height:6.5em;overflow:auto}
+.onboard{margin-top:14px;display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:14px 16px;border-radius:var(--radius);background:var(--stain-soft);border:1px solid color-mix(in srgb,var(--stain) 35%,transparent)}
+.onboard p{margin:0;flex:1 1 220px}
+.app[data-state=error] .status-title{color:var(--warn)}
+
+/* ---------- commandes ---------- */
+.dock{display:flex;align-items:center;gap:12px;padding:14px clamp(16px,4vw,40px) 22px;flex-wrap:wrap;justify-content:center}
+.round{width:48px;height:48px;border-radius:50%;border:1px solid var(--edge);background:var(--panel);display:grid;place-items:center;transition:background .15s,border-color .15s}
+.round svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.round:hover:not(:disabled){border-color:var(--cell)}
+.round:disabled{opacity:.35;cursor:default}
+#stop-btn svg{fill:currentColor;stroke:none}
+#mute-btn .ico-mic-off{display:none}
+#mute-btn[aria-pressed=true]{background:var(--warn);border-color:var(--warn);color:#fff}
+#mute-btn[aria-pressed=true] .ico-mic{display:none}
+#mute-btn[aria-pressed=true] .ico-mic-off{display:block}
+.talk{position:relative;height:56px;min-width:150px;padding:0 28px;border-radius:99px;border:0;background:var(--cell);color:var(--on-cell);font-weight:800;font-size:16px;letter-spacing:-.01em;transition:transform .12s}
+.talk:hover{transform:translateY(-1px)}
+.talk:active{transform:translateY(1px)}
+.talk-ring{position:absolute;inset:-5px;border-radius:99px;border:2px solid var(--cell);opacity:0}
+.app[data-state=listening] .talk-ring,.app[data-state=hearing] .talk-ring{animation:ring 1.4s ease-out infinite}
+@keyframes ring{from{opacity:.7;transform:scale(1)}to{opacity:0;transform:scale(1.18)}}
+.ask{flex:1 1 260px;max-width:420px;display:flex;align-items:center;height:48px;border-radius:99px;border:1px solid var(--edge);background:var(--panel);padding:0 6px 0 18px}
+.ask:focus-within{border-color:var(--cell)}
+.ask input{flex:1;border:0;background:transparent;outline:0;font-size:16px;height:100%}
+.ask input::placeholder{color:var(--ink-2)}
+.ask-send{width:36px;height:36px;border-radius:50%;border:0;background:var(--raise);display:grid;place-items:center}
+.ask-send svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+
+/* ---------- onglets ---------- */
+.tabs{display:flex;gap:4px;padding:14px 16px 0;border-bottom:1px solid var(--edge)}
+.tabs button{border:0;background:none;padding:10px 14px 12px;font-weight:700;color:var(--ink-2);border-bottom:2px solid transparent;margin-bottom:-1px}
+.tabs button[aria-selected=true]{color:var(--ink);border-color:var(--cell)}
+.view{overflow:auto;padding:16px 18px 24px}
+
+/* ---------- journal ---------- */
+.journal-head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.segmented{display:inline-flex;padding:3px;border-radius:99px;background:var(--raise);border:1px solid var(--edge)}
+.segmented button{border:0;background:none;padding:7px 14px;border-radius:99px;font-weight:700;font-size:13.5px;color:var(--ink-2);white-space:nowrap}
+.segmented button small{font-weight:600;opacity:.75}
+.segmented button[aria-checked=true]{background:var(--cell);color:var(--on-cell)}
+.link-btn{border:0;background:none;color:var(--ink-2);font-size:13.5px;font-weight:600;text-decoration:underline;text-underline-offset:3px;padding:6px 0}
+.link-btn:hover{color:var(--ink)}
+.cost{margin:10px 0 4px;font-size:13px;color:var(--ink-2)}
+.journal{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:8px}
+.entry{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 10px;align-items:start;font-size:14.5px}
+.entry time{font-size:12px;color:var(--ink-2);font-variant-numeric:tabular-nums;padding-top:2px;width:36px}
+.entry p{margin:0;overflow-wrap:anywhere}
+.entry-user p{font-weight:700}
+.entry-assistant p{padding:9px 12px;border-radius:12px;background:var(--cell-soft)}
+.entry-action p{display:flex;gap:8px;align-items:baseline;color:var(--ink-2);font-size:13.5px}
+.entry-action p::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:var(--cell);transform:translateY(-1px)}
+.entry-action.failed p::before{background:var(--warn)}
+.entry-error p{color:var(--warn);font-weight:600}
+.entry-info p{color:var(--stain);font-weight:600;font-size:13.5px}
+.journal-empty{margin-top:28px;color:var(--ink-2);font-size:14.5px}
+.empty-title{font-weight:800;color:var(--ink);font-size:17px;margin:0 0 4px}
+.journal-empty q{color:var(--ink);font-weight:600}
+
+/* ---------- réglages ---------- */
+fieldset{border:0;margin:0 0 22px;padding:0 0 20px;border-bottom:1px solid var(--edge)}
+legend{font-weight:800;font-size:16px;margin-bottom:10px;padding:0}
+.hint{margin:0 0 10px;color:var(--ink-2);font-size:13.5px}
+.field{display:grid;gap:6px;margin-bottom:12px}
+.field label{font-weight:600;font-size:14px;display:flex;justify-content:space-between}
+select,.key-row input{height:42px;border-radius:10px;border:1px solid var(--edge);background:var(--panel);padding:0 12px;font-size:15px;width:100%}
+select:focus,.key-row input:focus{border-color:var(--cell);outline:0}
+input[type=range]{width:100%;accent-color:var(--cell);height:28px}
+output{color:var(--ink-2);font-weight:600}
+.voices{display:grid;grid-template-columns:repeat(auto-fill,minmax(98px,1fr));gap:6px}
+.voice{display:flex;align-items:center;justify-content:space-between;gap:4px;height:40px;padding:0 6px 0 12px;border-radius:10px;border:1px solid var(--edge);background:var(--panel);font-weight:600;font-size:14px}
+.voice[aria-pressed=true]{border-color:var(--cell);background:var(--cell-soft)}
+.voice-play{width:28px;height:28px;border-radius:50%;border:0;background:var(--raise);display:grid;place-items:center;flex:none}
+.voice-play svg{width:12px;height:12px;fill:currentColor}
+.key-row{display:grid;gap:6px;margin-bottom:14px}
+.key-top{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.key-top strong{font-size:14px}
+.key-state{font-size:12.5px;font-weight:700;color:var(--ink-2);white-space:nowrap}
+.key-state.ok{color:var(--cell)}
+.key-line{display:flex;gap:6px}
+.key-line input{flex:1}
+.toggle{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;align-items:start;margin:4px 0 14px;cursor:pointer}
+.toggle input{position:absolute;opacity:0;pointer-events:none}
+.toggle-ui{width:40px;height:24px;border-radius:99px;background:var(--edge);position:relative;transition:background .15s;margin-top:1px}
+.toggle-ui::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;transition:transform .15s;box-shadow:0 1px 2px #0003}
+.toggle input:checked+.toggle-ui{background:var(--cell)}
+.toggle input:checked+.toggle-ui::after{transform:translateX(16px)}
+.toggle input:focus-visible+.toggle-ui{outline:2px solid var(--stain);outline-offset:2px}
+.toggle-text{display:grid;gap:2px}
+.toggle-text strong{font-size:14.5px}
+.toggle-text small{color:var(--ink-2);font-size:13px;line-height:1.4}
+.progress{height:6px;border-radius:99px;background:var(--raise);overflow:hidden;margin:-4px 0 14px}
+.progress span{display:block;height:100%;width:0;background:var(--cell);transition:width .3s}
+.shortcut p{margin:0 0 6px}
+.copyline{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.btn{height:40px;padding:0 16px;border-radius:10px;border:1px solid var(--edge);background:var(--raise);font-weight:700;font-size:14px;white-space:nowrap}
+.btn:hover{border-color:var(--cell)}
+.btn-small{height:34px;padding:0 12px;font-size:13px}
+.btn-primary{background:var(--cell);border-color:var(--cell);color:var(--on-cell)}
+.version{color:var(--ink-2);font-size:12.5px;margin:0}
+
+/* ---------- notification ---------- */
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:99px;font-weight:600;font-size:14px;z-index:50;max-width:calc(100vw - 32px)}
+
+/* ---------- fenêtre étroite : scène au-dessus, panneau en dessous ---------- */
+@media (max-width:760px){
+  body{overflow:auto}
+  .app{grid-template-columns:1fr;grid-template-rows:auto auto;height:auto;min-height:100%}
+  .stage{min-height:min(100svh,640px)}
+  .panel{border-left:0;border-top:1px solid var(--edge);height:auto;min-height:60svh}
+  .view{overflow:visible}
+  .ask{flex-basis:100%;max-width:none;order:4}
 }
-
-#provider-switch {
-    position: fixed;
-    top: 16px;
-    right: 16px;
-    z-index: 200;
-    display: flex;
-    gap: 4px;
-    padding: 4px;
-    border-radius: 999px;
-    background: rgba(10, 20, 50, 0.6);
-    border: 1px solid rgba(68, 136, 255, 0.25);
-    font-family: sans-serif;
-}
-
-#provider-switch button {
-    border: none;
-    border-radius: 999px;
-    padding: 6px 14px;
-    background: transparent;
-    color: rgba(68, 136, 255, 0.7);
-    font-size: 13px;
-    cursor: pointer;
-}
-
-#provider-switch button:hover {
-    color: rgba(68, 136, 255, 1);
-}
-
-#provider-switch button.active {
-    background: rgba(68, 136, 255, 0.9);
-    color: #020408;
-}
-
-#autostart {
-    position: fixed;
-    top: 56px;
-    right: 22px;
-    z-index: 200;
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    color: rgba(68, 136, 255, 0.7);
-    font-family: sans-serif;
-    font-size: 12px;
-    cursor: pointer;
-    user-select: none;
-}
-
-#autostart input {
-    accent-color: rgb(68, 136, 255);
-    cursor: pointer;
+@media (prefers-reduced-motion:reduce){
+  .app .talk-ring{animation:none!important}
+  *{transition:none!important}
 }

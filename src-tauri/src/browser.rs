@@ -191,8 +191,17 @@ fn real_click(b: &mut Bidi, tab: &str, node: &Value) -> Result<(), String> {
     Ok(())
 }
 
+const LABEL_JS: &str = "(() => { const el = (window.__synaptic || [])[N]; if (!el) return ''; \
+    return (el.getAttribute('aria-label') || el.innerText || el.value || el.getAttribute('title') || '') \
+    .replace(/\\s+/g, ' ').trim().slice(0, 90); })()";
+
+fn label_of(b: &mut Bidi, tab: &str, n: u64) -> String {
+    b.eval_string(tab, &LABEL_JS.replace('N', &n.saturating_sub(1).to_string())).unwrap_or_default()
+}
+
 pub fn click(n: u64) -> Result<String, String> {
     with_tab(|b, tab| {
+        crate::guard::check(&label_of(b, tab, n))?;
         let node = element(b, tab, n)?;
         std::thread::sleep(Duration::from_millis(250));
         if real_click(b, tab, &node).is_err() {
@@ -207,6 +216,15 @@ pub fn click(n: u64) -> Result<String, String> {
 
 pub fn fill(n: u64, text: &str, submit: bool) -> Result<String, String> {
     with_tab(|b, tab| {
+        // Valider un champ de message / commentaire = envoyer : confirmation obligatoire.
+        if submit {
+            let field = label_of(b, tab, n).to_lowercase();
+            if ["message", "comment", "répon", "repon", "reply", "tweet", "post", "chat", "écri", "ecri", "mail"]
+                .iter().any(|w| field.contains(w))
+            {
+                crate::guard::check(&format!("Envoyer « {text} » ({field})"))?;
+            }
+        }
         let node = element(b, tab, n)?;
         std::thread::sleep(Duration::from_millis(200));
         real_click(b, tab, &node).ok();
@@ -303,4 +321,16 @@ pub fn open_in_new_tab(url: &str) -> Result<String, String> {
     })();
     b.end();
     result
+}
+
+/// Retire le raccourci Firefox « pilotable » (si c'est bien celui de Synaptic).
+pub fn remove_firefox_launcher() -> Result<(), String> {
+    let home = std::env::var("HOME").map_err(|e| e.to_string())?;
+    let dest = std::path::PathBuf::from(&home).join(".local/share/applications/org.mozilla.firefox.desktop");
+    if let Ok(content) = std::fs::read_to_string(&dest) {
+        if content.contains(&format!("--remote-debugging-port={PORT}")) {
+            std::fs::remove_file(&dest).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
 }

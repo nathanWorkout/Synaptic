@@ -1,222 +1,308 @@
+// Écoute du micro et déroulé d'une demande.
+//
+//   micro -> VAD (détection de voix) -> phrase
+//     -> [mot d'activation détecté LOCALEMENT, ou « écoute maintenant », ou suite de conversation]
+//     -> transcription Groq -> IA (+ outils) -> voix
+//
+// Rien ne part sur internet tant que « Synaptic » n'a pas été entendu (si la détection
+// locale est activée et prête).
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::SampleFormat as SampleFormat_;
-use std::sync::mpsc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::Emitter;
-use std::sync::{Arc, Mutex};
-use webrtc_vad::{Vad, VadMode, SampleRate};
-use hound::{WavWriter, WavSpec, SampleFormat};
+use hound::{SampleFormat, WavSpec, WavWriter};
 use std::io::Cursor;
-use std::time::{Instant, Duration};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
+use webrtc_vad::{SampleRate, Vad, VadMode};
+
+use crate::{settings, status, tts, wake};
 
 /// En dessous de cette durée (dont ~0,5 s de silence final), c'est du bruit.
 const MIN_PHRASE_SECONDS: f32 = 0.9;
-/// Après une réponse, on peut enchaîner sans redire « Synaptic » pendant ce délai.
-const FOLLOW_UP_WINDOW: Duration = Duration::from_secs(20);
 
-/// Vrai pendant qu'une demande est traitée (IA + voix) : une seule à la fois.
+/// Une demande est en cours (IA + voix) : une seule à la fois.
 static BUSY: AtomicBool = AtomicBool::new(false);
+/// Micro coupé par l'utilisateur.
+pub static MUTED: AtomicBool = AtomicBool::new(false);
+/// La prochaine phrase est prise sans mot d'activation (bouton Parler, raccourci, « Synaptic ? »).
+static LISTEN_NOW: AtomicBool = AtomicBool::new(false);
 /// Moment où l'assistant a fini de répondre pour la dernière fois.
 static LAST_REPLY: Mutex<Option<Instant>> = Mutex::new(None);
 
-/// Le mot d'activation, tel que Whisper peut l'écrire : Synaptic, sinaptique, synaptik…
-fn contains_wake_word(text: &str) -> bool {
-    let n = crate::tools::normalize(text);
-    ["naptic", "naptiq", "naptik", "naptyc"].iter().any(|w| n.contains(w))
+fn idle_status() {
+    if MUTED.load(Ordering::Relaxed) {
+        status::set("muted", "Micro coupé");
+    } else if LISTEN_NOW.load(Ordering::Relaxed) {
+        status::set("listening", "Je t'écoute");
+    } else {
+        status::set("idle", "Dis « Synaptic »");
+    }
 }
 
-/// Décide quoi faire d'une phrase transcrite, et lance la réponse si elle s'adresse à Synaptic.
-fn handle_phrase(app_handle: &tauri::AppHandle, text: String) {
-    if crate::tools::normalize(&text).is_empty() {
-        return; // "...", ponctuation seule
+pub fn set_muted(muted: bool) {
+    MUTED.store(muted, Ordering::Relaxed);
+    if muted {
+        LISTEN_NOW.store(false, Ordering::Relaxed);
     }
-    let in_follow_up = LAST_REPLY.lock().unwrap().map_or(false, |t| t.elapsed() < FOLLOW_UP_WINDOW);
-    if !in_follow_up && !contains_wake_word(&text) {
-        println!("[Audio] ignoré (pas de « Synaptic »)");
+    if !BUSY.load(Ordering::Relaxed) {
+        idle_status();
+    }
+}
+
+/// Bouton « Parler » / raccourci : la prochaine phrase est prise directement.
+pub fn listen_now() {
+    if tts::SPEAKING.load(Ordering::Relaxed) {
+        tts::stop();
+    }
+    MUTED.store(false, Ordering::Relaxed);
+    LISTEN_NOW.store(true, Ordering::Relaxed);
+    status::set("listening", "Je t'écoute");
+}
+
+/// Commande tapée au clavier dans l'interface.
+pub fn submit_text(text: String) -> Result<(), String> {
+    let text = text.trim().to_string();
+    if text.is_empty() {
+        return Ok(());
+    }
+    if BUSY.swap(true, Ordering::SeqCst) {
+        return Err("Une demande est déjà en cours.".into());
+    }
+    std::thread::spawn(move || run_request(text));
+    Ok(())
+}
+
+fn in_follow_up() -> bool {
+    let window = Duration::from_secs(settings::get().follow_up_seconds);
+    LAST_REPLY.lock().unwrap().map_or(false, |t| t.elapsed() < window)
+}
+
+/// Déroulé complet d'une demande (BUSY doit déjà être à true).
+fn run_request(text: String) {
+    LISTEN_NOW.store(false, Ordering::Relaxed);
+    status::push("user", &text, None, true);
+    crate::guard::on_user_message(&text);
+    status::set("thinking", "");
+    let reply = crate::llm::ask(&text);
+    println!("[{}] réponse: {:?}", crate::llm::provider_name(), reply);
+    match reply {
+        Ok(reply) => {
+            status::push("assistant", &reply, None, true);
+            tts::speak(&reply);
+        }
+        Err(e) => status::push("error", &e, None, false),
+    }
+    *LAST_REPLY.lock().unwrap() = Some(Instant::now());
+    BUSY.store(false, Ordering::SeqCst);
+    idle_status();
+}
+
+/// Une phrase vient d'être captée : décide quoi en faire.
+fn on_phrase(segment: Vec<f32>) {
+    let local_on = settings::get().local_wake_word && wake::ready();
+
+    // Il parle : on n'écoute que « Synaptic » (localement) pour lui couper la parole.
+    if tts::SPEAKING.load(Ordering::Relaxed) {
+        if local_on && wake::transcribe(&segment).map_or(false, |t| wake::contains_wake_word(&t)) {
+            tts::stop();
+            LISTEN_NOW.store(true, Ordering::Relaxed);
+            status::push("info", "Interrompu", None, true);
+        }
         return;
     }
-    app_handle.emit("transcription", text.clone()).ok();
+    if BUSY.load(Ordering::Relaxed) {
+        return;
+    }
 
-    BUSY.store(true, Ordering::Relaxed);
-    let handle = app_handle.clone();
+    let direct = LISTEN_NOW.load(Ordering::Relaxed) || in_follow_up();
+    if !direct && local_on {
+        let local = wake::transcribe(&segment).unwrap_or_default();
+        println!("[Wake] local: {local:?}");
+        if !wake::contains_wake_word(&local) {
+            return; // rien n'est envoyé
+        }
+        if wake::only_wake_word(&local) {
+            listen_now(); // « Synaptic ? » -> « Je t'écoute », la phrase suivante est la demande
+            return;
+        }
+    }
+
+    let Some(key) = std::env::var("GROQ_API_KEY").ok().filter(|k| !k.trim().is_empty()) else {
+        status::set("error", "Clé Groq manquante : ajoute-la dans les réglages");
+        return;
+    };
+    BUSY.store(true, Ordering::SeqCst);
+    status::set("thinking", "Transcription…");
     std::thread::spawn(move || {
-        let reply = crate::llm::ask(&text);
-        println!("[{}] réponse: {:?}", crate::llm::provider_name(), reply);
-        match reply {
-            Ok(reply) => {
-                handle.emit("assistant_reply", reply.clone()).ok();
-                crate::tts::speak(&reply);
-            }
+        let text = transcribe_groq(&key, &segment).map(|t| t.trim().to_string());
+        match text {
             Err(e) => {
-                handle.emit("assistant_reply", format!("⚠ {e}")).ok();
+                status::push("error", &format!("Transcription impossible : {e}"), None, false);
+            }
+            Ok(t) if crate::tools::normalize(&t).is_empty() => {}
+            Ok(t) if !direct && !wake::contains_wake_word(&t) => {
+                println!("[Audio] ignoré (pas de « Synaptic ») : {t:?}");
+            }
+            Ok(t) if !direct && wake::only_wake_word(&t) => {
+                BUSY.store(false, Ordering::SeqCst);
+                listen_now();
+                return;
+            }
+            Ok(t) => {
+                run_request(t);
+                return;
             }
         }
-        *LAST_REPLY.lock().unwrap() = Some(Instant::now());
-        BUSY.store(false, Ordering::Relaxed);
+        BUSY.store(false, Ordering::SeqCst);
+        idle_status();
     });
 }
 
-pub fn record_and_transcribe(running: Arc<AtomicBool>, app_handle: tauri::AppHandle) {
-    let host = cpal::default_host();
-    let device = host.default_input_device().expect("no input device available");
-    let config = device.default_input_config().expect("no configuration available");
+/// Boucle d'écoute (thread dédié). Ne plante jamais : en cas de problème, affiche l'erreur et réessaie.
+pub fn record_and_transcribe(running: Arc<AtomicBool>) {
+    idle_status();
+    while running.load(Ordering::Relaxed) {
+        if let Err(e) = listen(&running) {
+            eprintln!("[Audio] {e}");
+            status::set("error", &e);
+            std::thread::sleep(Duration::from_secs(3));
+        }
+    }
+}
 
+fn listen(running: &Arc<AtomicBool>) -> Result<(), String> {
+    let host = cpal::default_host();
+    let device = host.default_input_device().ok_or("Aucun micro détecté")?;
+    let config = device.default_input_config().map_err(|e| format!("Micro inutilisable : {e}"))?;
     let sample_rate = config.sample_rate().0;
     let channels = config.channels() as usize;
-
     let (send, receive) = mpsc::channel::<Vec<f32>>();
 
-    // Sous Linux (PipeWire/ALSA) le micro n'envoie pas forcément du f32 :
-    // on convertit tout en f32 entre -1.0 et 1.0.
+    // Sous Linux (PipeWire/ALSA) le micro n'envoie pas forcément du f32 : on convertit tout.
     let err_fn = |err: cpal::StreamError| eprintln!("[Audio] {}", err);
     let stream_config: cpal::StreamConfig = config.clone().into();
-    let sample_format = config.sample_format();
-    let stream = match sample_format {
-        SampleFormat_::F32 => device.build_input_stream(
-            &stream_config,
-            move |data: &[f32], _| { send.send(data.to_vec()).ok(); },
-            err_fn, None),
-        SampleFormat_::I16 => device.build_input_stream(
-            &stream_config,
-            move |data: &[i16], _| {
-                send.send(data.iter().map(|&s| s as f32 / 32768.0).collect()).ok();
-            },
-            err_fn, None),
-        SampleFormat_::U16 => device.build_input_stream(
-            &stream_config,
-            move |data: &[u16], _| {
-                send.send(data.iter().map(|&s| (s as f32 - 32768.0) / 32768.0).collect()).ok();
-            },
-            err_fn, None),
-        SampleFormat_::I32 => device.build_input_stream(
-            &stream_config,
-            move |data: &[i32], _| {
-                send.send(data.iter().map(|&s| s as f32 / 2147483648.0).collect()).ok();
-            },
-            err_fn, None),
-        other => panic!("format audio du micro non supporté: {other:?}"),
-    }.expect("stream error");
-
-    stream.play().unwrap();
-    println!("[Audio] micro: {:?} ({} Hz, {} canaux, {:?})", device.name().ok(), sample_rate, channels, sample_format);
+    let stream = match config.sample_format() {
+        SampleFormat_::F32 => device.build_input_stream(&stream_config,
+            move |d: &[f32], _| { send.send(d.to_vec()).ok(); }, err_fn, None),
+        SampleFormat_::I16 => device.build_input_stream(&stream_config,
+            move |d: &[i16], _| { send.send(d.iter().map(|&s| s as f32 / 32768.0).collect()).ok(); }, err_fn, None),
+        SampleFormat_::U16 => device.build_input_stream(&stream_config,
+            move |d: &[u16], _| { send.send(d.iter().map(|&s| (s as f32 - 32768.0) / 32768.0).collect()).ok(); }, err_fn, None),
+        SampleFormat_::I32 => device.build_input_stream(&stream_config,
+            move |d: &[i32], _| { send.send(d.iter().map(|&s| s as f32 / 2147483648.0).collect()).ok(); }, err_fn, None),
+        other => return Err(format!("Format audio du micro non supporté : {other:?}")),
+    }
+    .map_err(|e| format!("Impossible d'ouvrir le micro : {e}"))?;
+    stream.play().map_err(|e| format!("Impossible de démarrer le micro : {e}"))?;
+    println!("[Audio] micro: {:?} ({sample_rate} Hz, {channels} canaux)", device.name().ok());
+    if status::current()["state"] == "error" {
+        idle_status();
+    }
 
     let mut vad = Vad::new_with_rate_and_mode(SampleRate::Rate16kHz, VadMode::LowBitrate);
     let frame_size = 320usize;
-
     let mut vad_buffer: Vec<f32> = Vec::new();
-    let mut speech_buffer: Vec<f32> = Vec::new();
+    let mut speech: Vec<f32> = Vec::new();
     let mut silence_frames = 0u32;
-    let silence_threshold = 25u32;
-
-    let api_key = std::env::var("GROQ_API_KEY").expect("GROQ_API_KEY not set");
+    let mut last_level = Instant::now();
+    let mut level_peak = 0f32;
 
     while running.load(Ordering::Relaxed) {
         let raw: Vec<f32> = receive.try_iter().flatten().collect();
         if raw.is_empty() {
-            std::thread::sleep(std::time::Duration::from_millis(10));
+            std::thread::sleep(Duration::from_millis(10));
             continue;
         }
-
-        // Pendant que l'assistant parle, on jette l'audio du micro.
-        if crate::tts::SPEAKING.load(Ordering::Relaxed) {
+        if MUTED.load(Ordering::Relaxed) {
             vad_buffer.clear();
-            speech_buffer.clear();
-            silence_frames = 0;
+            speech.clear();
             continue;
         }
+        let mono: Vec<f32> = raw.chunks(channels).map(|f| f.iter().sum::<f32>() / channels as f32).collect();
 
-        let mono: Vec<f32> = raw.chunks(channels)
-            .map(|frame| frame.iter().sum::<f32>() / channels as f32)
-            .collect();
+        // Niveau sonore pour l'animation (~25 fois par seconde).
+        let rms = (mono.iter().map(|s| s * s).sum::<f32>() / mono.len().max(1) as f32).sqrt();
+        level_peak = level_peak.max(rms);
+        if last_level.elapsed() >= Duration::from_millis(40) {
+            status::level((level_peak * 6.0).min(1.0));
+            level_peak = 0.0;
+            last_level = Instant::now();
+        }
 
         vad_buffer.extend(resample(mono, sample_rate));
-
         while vad_buffer.len() >= frame_size {
             let chunk: Vec<f32> = vad_buffer.drain(..frame_size).collect();
-            let pcm: Vec<i16> = chunk.iter().map(|&s| (s * 32767.0) as i16).collect();
-
-            let is_speech = vad.is_voice_segment(&pcm).unwrap_or(false);
-
-            if is_speech {
-                speech_buffer.extend_from_slice(&chunk);
+            let pcm: Vec<i16> = chunk.iter().map(|&s| (s.clamp(-1.0, 1.0) * 32767.0) as i16).collect();
+            if vad.is_voice_segment(&pcm).unwrap_or(false) {
+                if speech.is_empty() && LISTEN_NOW.load(Ordering::Relaxed) && !BUSY.load(Ordering::Relaxed) {
+                    status::set("hearing", "");
+                }
+                speech.extend_from_slice(&chunk);
                 silence_frames = 0;
-            } else if !speech_buffer.is_empty() {
-                speech_buffer.extend_from_slice(&chunk);
+            } else if !speech.is_empty() {
+                speech.extend_from_slice(&chunk);
                 silence_frames += 1;
-
-                if silence_frames >= silence_threshold {
-                    let seconds = speech_buffer.len() as f32 / 16000.0;
-                    if seconds < MIN_PHRASE_SECONDS {
-                        // Bruit très court (clic, souffle) : inutile de gaspiller le quota Groq.
-                    } else if BUSY.load(Ordering::Relaxed) {
-                        println!("[Audio] ignoré: une demande est déjà en cours");
-                    } else {
-                        println!("[Audio] phrase détectée ({seconds:.1}s), envoi à Groq…");
-                        if let Some(text) = transcribe_groq(&api_key, &speech_buffer) {
-                            let trimmed = text.trim().to_string();
-                            println!("[Groq] transcrit: {:?}", trimmed);
-                            handle_phrase(&app_handle, trimmed);
-                        }
-                    }
-                    speech_buffer.clear();
+                if silence_frames >= 25 {
+                    let segment = std::mem::take(&mut speech);
                     silence_frames = 0;
+                    if segment.len() as f32 / 16000.0 >= MIN_PHRASE_SECONDS {
+                        on_phrase(segment);
+                    } else if status::current()["state"] == "hearing" {
+                        idle_status();
+                    }
                 }
             }
         }
     }
+    Ok(())
 }
 
-fn transcribe_groq(api_key: &str, buffer: &[f32]) -> Option<String> {
+fn transcribe_groq(api_key: &str, buffer: &[f32]) -> Result<String, String> {
     let wav_bytes = encode_wav(buffer, 16000);
-
+    let part = reqwest::blocking::multipart::Part::bytes(wav_bytes)
+        .file_name("audio.wav")
+        .mime_str("audio/wav")
+        .map_err(|e| e.to_string())?;
     let form = reqwest::blocking::multipart::Form::new()
-        .part("file", reqwest::blocking::multipart::Part::bytes(wav_bytes)
-            .file_name("audio.wav")
-            .mime_str("audio/wav").ok()?)
+        .part("file", part)
         .text("model", "whisper-large-v3-turbo")
         .text("language", "fr")
+        .text("prompt", "Synaptic")
         .text("response_format", "text");
-
-    let client = reqwest::blocking::Client::new();
-    let response = client
+    let response = reqwest::blocking::Client::new()
         .post("https://api.groq.com/openai/v1/audio/transcriptions")
-        .header("Authorization", format!("Bearer {}", api_key))
+        .bearer_auth(api_key)
         .multipart(form)
-        .send().ok()?
-        .text().ok()?;
-
-    if response.contains("\"error\"") {
-        println!("[Groq] erreur: {}", response);
-        return None;
+        .send()
+        .map_err(|e| format!("Groq injoignable ({e})"))?;
+    let ok = response.status().is_success();
+    let body = response.text().map_err(|e| e.to_string())?;
+    if !ok || body.contains("\"error\"") {
+        let msg = serde_json::from_str::<serde_json::Value>(&body).ok()
+            .and_then(|v| v["error"]["message"].as_str().map(String::from))
+            .unwrap_or(body);
+        return Err(format!("Groq : {msg}"));
     }
-
-    Some(response)
+    Ok(body)
 }
 
 fn encode_wav(samples: &[f32], sample_rate: u32) -> Vec<u8> {
     let mut buf = Cursor::new(Vec::new());
-    let spec = WavSpec {
-        channels: 1,
-        sample_rate,
-        bits_per_sample: 16,
-        sample_format: SampleFormat::Int,
-    };
-    let mut writer = WavWriter::new(&mut buf, spec).unwrap();
-    for &s in samples {
-        writer.write_sample((s * 32767.0) as i16).unwrap();
+    let spec = WavSpec { channels: 1, sample_rate, bits_per_sample: 16, sample_format: SampleFormat::Int };
+    if let Ok(mut writer) = WavWriter::new(&mut buf, spec) {
+        for &s in samples {
+            writer.write_sample((s.clamp(-1.0, 1.0) * 32767.0) as i16).ok();
+        }
+        writer.finalize().ok();
     }
-    writer.finalize().unwrap();
     buf.into_inner()
 }
 
 fn resample(mono: Vec<f32>, sample_rate: u32) -> Vec<f32> {
-    if sample_rate == 16000 { return mono; }
+    if sample_rate == 16000 || mono.is_empty() {
+        return mono;
+    }
     let ratio = 16000.0 / sample_rate as f64;
     let new_len = (mono.len() as f64 * ratio) as usize;
-    (0..new_len)
-        .map(|i| {
-            let src_idx = (i as f64 / ratio) as usize;
-            mono[src_idx.min(mono.len() - 1)]
-        })
-        .collect()
+    (0..new_len).map(|i| mono[((i as f64 / ratio) as usize).min(mono.len() - 1)]).collect()
 }

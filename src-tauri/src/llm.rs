@@ -107,7 +107,7 @@ pub fn ask_gemini(api_key: &str, history: &[(String, String)], user_text: &str) 
     }
     contents.push(json!({ "role": "user", "parts": [{ "text": user_text }] }));
 
-    let declarations: Vec<Value> = tools::definitions()
+    let declarations: Vec<Value> = tools::enabled_definitions()
         .into_iter()
         .map(|(name, desc, params)| json!({ "name": name, "description": desc, "parameters": params }))
         .collect();
@@ -172,7 +172,7 @@ pub fn ask_openai(api_key: &str, history: &[(String, String)], user_text: &str) 
     }
     messages.push(json!({ "role": "user", "content": user_text }));
 
-    let tool_defs: Vec<Value> = tools::definitions()
+    let tool_defs: Vec<Value> = tools::enabled_definitions()
         .into_iter()
         .map(|(name, desc, params)| json!({
             "type": "function",
@@ -201,6 +201,11 @@ pub fn ask_openai(api_key: &str, history: &[(String, String)], user_text: &str) 
             return Err(format!("OpenAI: {}", err["message"].as_str().unwrap_or("erreur inconnue")));
         }
 
+        crate::usage::tokens(
+            &model,
+            response["usage"]["prompt_tokens"].as_u64().unwrap_or(0),
+            response["usage"]["completion_tokens"].as_u64().unwrap_or(0),
+        );
         let message = response["choices"][0]["message"].clone();
         let calls = message["tool_calls"].as_array().cloned().unwrap_or_default();
 
@@ -252,6 +257,12 @@ pub fn web_search(question: &str) -> Result<String, String> {
         if let Some(err) = r.get("error").filter(|e| !e.is_null()) {
             return Err(err["message"].as_str().unwrap_or("erreur").to_string());
         }
+        crate::usage::tokens(
+            body["model"].as_str().unwrap_or(""),
+            r["usage"]["input_tokens"].as_u64().unwrap_or(0),
+            r["usage"]["output_tokens"].as_u64().unwrap_or(0),
+        );
+        crate::usage::web_search();
         let text: Vec<String> = r["output"].as_array().into_iter().flatten()
             .filter(|o| o["type"] == "message")
             .flat_map(|o| o["content"].as_array().cloned().unwrap_or_default())
@@ -279,4 +290,11 @@ pub fn web_search(question: &str) -> Result<String, String> {
             .map(|t| t.trim().to_string())
             .ok_or_else(|| "aucun résultat".into())
     }
+}
+
+/// « Nouvelle conversation » : oublie les échanges précédents.
+pub fn clear_memory() {
+    let mut h = HISTORY.lock().unwrap();
+    h.0.clear();
+    h.1 = None;
 }

@@ -1,46 +1,100 @@
 pub mod audio;
-pub mod vision;
-pub mod llm;
-pub mod actions;
-pub mod executor;
-pub mod config;
-pub mod tts;
-pub mod tools;
-pub mod input;
-pub mod windows;
 pub mod browser;
 pub mod desktop;
+pub mod guard;
+pub mod input;
+pub mod llm;
+pub mod settings;
+pub mod status;
 pub mod system;
+pub mod tools;
+pub mod tts;
+pub mod usage;
+pub mod wake;
+pub mod windows;
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, Wry};
 
+/// Case « Couper le micro » du menu de la barre système (synchronisée avec l'interface).
+static TRAY_MUTE: OnceLock<CheckMenuItem<Wry>> = OnceLock::new();
+
+// ---------------------------------------------------------------- commandes de l'interface
+
+/// Tout l'état utile à l'interface, en un appel (au chargement).
 #[tauri::command]
-fn speak(text: String) {
-    std::thread::spawn(move || tts::speak(&text));
+fn get_state() -> serde_json::Value {
+    serde_json::json!({
+        "status": status::current(),
+        "history": status::history(),
+        "settings": settings::get(),
+        "keys": settings::keys_status(),
+        "usage": usage::summary(),
+        "wake_model": wake::state_name(),
+        "autostart": system::autostart_enabled(),
+        "muted": audio::MUTED.load(Ordering::Relaxed),
+        "version": env!("CARGO_PKG_VERSION"),
+    })
 }
 
-/// Change le « cerveau » : "openai" ou "gemini". Renvoie le mode actif.
 #[tauri::command]
-fn set_provider(provider: String) -> Result<String, String> {
-    let use_openai = match provider.as_str() {
-        "openai" => {
-            if std::env::var("OPENAI_API_KEY").is_err() {
-                return Err("Ajoute OPENAI_API_KEY dans le fichier .env puis relance l'app.".into());
-            }
-            true
+fn save_settings(new: settings::Settings) -> Result<settings::Settings, String> {
+    let s = settings::save(new)?;
+    if s.local_wake_word && !wake::ready() {
+        wake::prepare();
+    }
+    Ok(s)
+}
+
+#[tauri::command]
+fn set_key(name: String, value: String) -> Result<serde_json::Value, String> {
+    settings::set_key(&name, &value)?;
+    Ok(serde_json::json!({ "keys": settings::keys_status(), "settings": settings::get() }))
+}
+
+#[tauri::command]
+fn set_muted(muted: bool) {
+    audio::set_muted(muted);
+    if let Some(item) = TRAY_MUTE.get() {
+        item.set_checked(muted).ok();
+    }
+}
+
+#[tauri::command]
+fn listen_now() {
+    audio::listen_now();
+}
+
+#[tauri::command]
+fn stop_speaking() {
+    tts::stop();
+}
+
+#[tauri::command]
+fn submit_text(text: String) -> Result<(), String> {
+    audio::submit_text(text)
+}
+
+#[tauri::command]
+fn preview_voice(voice: String) -> Result<(), String> {
+    if std::env::var("OPENAI_API_KEY").is_err() {
+        return Err("Ajoute ta clé OpenAI pour écouter les voix.".into());
+    }
+    std::thread::spawn(move || {
+        if let Err(e) = tts::preview(&voice) {
+            status::push("error", &format!("Aperçu de la voix impossible : {e}"), None, false);
         }
-        "gemini" => false,
-        other => return Err(format!("fournisseur inconnu: {other}")),
-    };
-    llm::USE_OPENAI.store(use_openai, Ordering::Relaxed);
-    println!("[Mode] {}", llm::provider_name());
-    Ok(get_provider())
+    });
+    Ok(())
 }
 
 #[tauri::command]
-fn get_autostart() -> bool {
-    system::autostart_enabled()
+fn new_conversation() {
+    llm::clear_memory();
+    status::clear_history();
 }
 
 #[tauri::command]
@@ -50,93 +104,150 @@ fn set_autostart(enabled: bool) -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn get_provider() -> String {
-    if llm::USE_OPENAI.load(Ordering::Relaxed) { "openai".into() } else { "gemini".into() }
+fn download_wake_model() {
+    wake::prepare();
 }
 
-/// Sous Linux, WebKitGTK désactive le micro par défaut : sans ça, `getUserMedia`
-/// échoue dans l'UI et la boule animée (line.js) ne s'affiche jamais.
-#[cfg(target_os = "linux")]
-fn enable_webview_microphone(app: &tauri::App) {
-    use tauri::Manager;
-    use webkit2gtk::glib::prelude::Cast;
-    use webkit2gtk::{PermissionRequestExt, SettingsExt, UserMediaPermissionRequest, WebViewExt};
+/// Ouvre une page d'aide dans le navigateur (liste fermée de sites).
+#[tauri::command]
+fn open_external(url: String) -> Result<(), String> {
+    const ALLOWED: &[&str] = &[
+        "https://platform.openai.com/", "https://console.groq.com/", "https://aistudio.google.com/",
+        "https://github.com/nathanWorkout/",
+    ];
+    if !ALLOWED.iter().any(|a| url.starts_with(a)) {
+        return Err("adresse non autorisée".into());
+    }
+    std::process::Command::new("xdg-open").arg(&url).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
 
-    let Some(window) = app.get_webview_window("main") else { return };
-    window
-        .with_webview(|webview| {
-            let view = webview.inner();
-            if let Some(settings) = WebViewExt::settings(&view) {
-                settings.set_enable_media_stream(true);
-                // Laisse l'audio de la page démarrer sans clic (plus besoin du bouton « Démarrer »).
-                settings.set_media_playback_requires_user_gesture(false);
-            }
-            // N'accepte automatiquement que les demandes d'accès micro/caméra.
-            view.connect_permission_request(|_, request| {
-                if request.downcast_ref::<UserMediaPermissionRequest>().is_some() {
-                    request.allow();
-                    true
-                } else {
-                    false
+// ---------------------------------------------------------------- fenêtre et barre système
+
+fn show_window(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        w.unminimize().ok();
+        w.show().ok();
+        w.set_focus().ok();
+    }
+}
+
+fn build_tray(app: &tauri::App) -> tauri::Result<()> {
+    let show = MenuItem::with_id(app, "show", "Afficher Synaptic", true, None::<&str>)?;
+    let listen = MenuItem::with_id(app, "listen", "Écouter maintenant", true, None::<&str>)?;
+    let mute = CheckMenuItem::with_id(app, "mute", "Couper le micro", true, false, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quitter Synaptic", true, None::<&str>)?;
+    let sep = PredefinedMenuItem::separator(app)?;
+    let menu = Menu::with_items(app, &[&show, &listen, &mute, &sep, &quit])?;
+    TRAY_MUTE.set(mute).ok();
+
+    TrayIconBuilder::with_id("synaptic")
+        .icon(app.default_window_icon().cloned().ok_or(tauri::Error::InvalidIcon(
+            std::io::Error::new(std::io::ErrorKind::NotFound, "icône manquante"),
+        ))?)
+        .tooltip("Synaptic")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "show" => show_window(app),
+            "listen" => audio::listen_now(),
+            "mute" => {
+                let muted = !audio::MUTED.load(Ordering::Relaxed);
+                audio::set_muted(muted);
+                if let Some(item) = TRAY_MUTE.get() {
+                    item.set_checked(muted).ok();
                 }
-            });
+                status::emit("muted", muted);
+            }
+            "quit" => {
+                tts::stop();
+                app.exit(0);
+            }
+            _ => {}
         })
-        .ok();
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click { button: MouseButton::Left, .. } = event {
+                show_window(tray.app_handle());
+            }
+        })
+        .build(app)?;
+    Ok(())
 }
+
+// ---------------------------------------------------------------- démarrage
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     system::load_env();
+    settings::load();
     let running = Arc::new(AtomicBool::new(true));
 
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![speak, set_provider, get_provider, get_autostart, set_autostart])
+        // Une seule instance : `Synaptic --ecouter` (raccourci clavier) parle à celle qui tourne déjà.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            if argv.iter().any(|a| a == "--ecouter") {
+                audio::listen_now();
+            } else {
+                show_window(app);
+            }
+        }))
+        .invoke_handler(tauri::generate_handler![
+            get_state, save_settings, set_key, set_muted, listen_now, stop_speaking, submit_text,
+            preview_voice, new_conversation, set_autostart, download_wake_model, open_external
+        ])
         .setup({
             let running = running.clone();
             move |app| {
                 if cfg!(debug_assertions) {
                     app.handle().plugin(
-                        tauri_plugin_log::Builder::default()
-                        .level(log::LevelFilter::Info)
-                        .build(),
+                        tauri_plugin_log::Builder::default().level(log::LevelFilter::Info).build(),
                     )?;
                 }
+                status::init(app.handle().clone());
 
-                #[cfg(target_os = "linux")]
-                enable_webview_microphone(app);
+                if let Err(e) = build_tray(app) {
+                    eprintln!("[Barre système] indisponible : {e}");
+                }
 
-                // Lancé au démarrage de session (--minimized) : fenêtre réduite, mais déjà à l'écoute.
+                // Lancé au démarrage de session (--minimized) : caché dans la barre système, déjà à l'écoute.
                 if std::env::args().any(|a| a == "--minimized") {
-                    use tauri::Manager;
                     if let Some(w) = app.get_webview_window("main") {
-                        w.minimize().ok();
+                        w.hide().ok();
                     }
                 }
 
                 // Les applis du bureau exposent leur interface (boutons, champs…) à Synaptic.
                 desktop::enable_accessibility();
 
-                // Raccourci Firefox « pilotable » (une seule fois).
-                match browser::install_firefox_launcher() {
-                    Ok(true) => println!("[Firefox] raccourci pilotable installé : relance Firefox pour l'activer"),
-                    Ok(false) => {}
-                    Err(e) => eprintln!("[Firefox] raccourci non installé : {e}"),
+                if settings::get().permissions.firefox {
+                    match browser::install_firefox_launcher() {
+                        Ok(true) => println!("[Firefox] raccourci pilotable installé : relance Firefox pour l'activer"),
+                        Ok(false) => {}
+                        Err(e) => eprintln!("[Firefox] raccourci non installé : {e}"),
+                    }
                 }
 
-                let handle = app.handle().clone();
-                std::thread::spawn(move || {
-                    audio::record_and_transcribe(running, handle);
-                });
+                if settings::get().local_wake_word {
+                    wake::prepare();
+                }
 
+                std::thread::spawn(move || audio::record_and_transcribe(running));
+
+                if std::env::args().any(|a| a == "--ecouter") {
+                    audio::listen_now();
+                }
                 Ok(())
             }
         })
         .on_window_event({
             let running = running.clone();
-            move |_window, event| {
-                if let tauri::WindowEvent::Destroyed = event {
-                    running.store(false, Ordering::Relaxed);
+            move |window, event| match event {
+                // Fermer la fenêtre la cache : Synaptic reste à l'écoute dans la barre système.
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    api.prevent_close();
+                    window.hide().ok();
                 }
+                tauri::WindowEvent::Destroyed => running.store(false, Ordering::Relaxed),
+                _ => {}
             }
         })
         .run(tauri::generate_context!())

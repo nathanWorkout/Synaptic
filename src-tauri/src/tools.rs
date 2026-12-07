@@ -295,8 +295,79 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
     ]
 }
 
+/// Catégorie de permission de chaque outil (réglable dans l'interface).
+fn allowed(name: &str) -> bool {
+    let p = crate::settings::get().permissions;
+    match name {
+        "trouver_dossier" | "lister_dossier" | "ouvrir_dossier" | "ouvrir_terminal" | "ouvrir_fichier" => p.fichiers,
+        "lancer_app" | "ouvrir_url" => p.applications,
+        "chercher_paquet" | "installer_paquet" => p.installation,
+        "taper_texte" | "touches" | "clic_souris" | "defiler" | "attendre" => p.clavier_souris,
+        "lister_fenetres" | "fenetre" => p.fenetres,
+        "recherche_web" => p.recherche_web,
+        n if n.starts_with("page_") => p.firefox,
+        n if n.starts_with("app_") => p.bureau,
+        _ => false,
+    }
+}
+
+/// Les outils proposés à l'IA : seulement ceux autorisés dans les réglages.
+pub fn enabled_definitions() -> Vec<(&'static str, &'static str, Value)> {
+    definitions().into_iter().filter(|(n, _, _)| allowed(n)).collect()
+}
+
+/// Libellé lisible d'une action, pour l'historique de l'interface.
+fn describe(name: &str, args: &Value) -> String {
+    let s = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let n = |k: &str| args.get(k).map(|v| v.to_string()).unwrap_or_default();
+    let short = |t: String| if t.chars().count() > 60 { format!("{}…", t.chars().take(60).collect::<String>()) } else { t };
+    match name {
+        "trouver_dossier" => format!("Cherche le dossier « {} »", s("nom")),
+        "lister_dossier" => format!("Regarde le contenu de {}", s("chemin")),
+        "ouvrir_dossier" => format!("Ouvre le dossier {}", s("chemin")),
+        "ouvrir_terminal" => format!("Ouvre un terminal dans {}", s("chemin")),
+        "ouvrir_fichier" => format!("Ouvre le fichier {}", s("chemin")),
+        "ouvrir_url" => format!("Ouvre {}", short(s("url"))),
+        "lancer_app" => format!("Lance {}", s("nom")),
+        "chercher_paquet" => format!("Cherche le logiciel « {} »", s("nom")),
+        "installer_paquet" => format!("Prépare l'installation de {}", s("nom")),
+        "recherche_web" => format!("Cherche sur le web : {}", short(s("question"))),
+        "taper_texte" => format!("Tape « {} »", short(s("texte"))),
+        "touches" => format!("Appuie sur {}", s("combinaison")),
+        "clic_souris" => format!("Clic {}", s("bouton")),
+        "defiler" => format!("Défile vers le {}", s("direction")),
+        "attendre" => format!("Attend {} s", n("secondes")),
+        "lister_fenetres" => "Regarde les fenêtres ouvertes".into(),
+        "fenetre" => format!("Fenêtre {} : {}", s("nom"), s("action").replace('_', " ")),
+        "page_lire" => "Lit la page web".into(),
+        "page_cliquer" => format!("Clique sur l'élément {} de la page", n("numero")),
+        "page_remplir" => format!("Remplit le champ {} : « {} »", n("numero"), short(s("texte"))),
+        "page_aller" => format!("Va sur {}", short(s("url"))),
+        "page_action" => format!("Page : {}", s("action")),
+        "app_lire" => format!("Lit la fenêtre {}", s("application")),
+        "app_cliquer" => format!("Active l'élément {}", n("numero")),
+        "app_ecrire" => format!("Écrit « {} »", short(s("texte"))),
+        other => other.to_string(),
+    }
+}
+
 /// Exécute un outil et renvoie un résultat texte destiné à l'IA.
 pub fn execute(name: &str, args: &Value) -> String {
+    let out = if allowed(name) {
+        execute_inner(name, args)
+    } else {
+        "ERREUR: cette action est désactivée dans les réglages de Synaptic (permissions).".to_string()
+    };
+    let ok = !out.starts_with("ERREUR");
+    let mut label = describe(name, args);
+    if !ok {
+        label = format!("{label} — {}", out.trim_start_matches("ERREUR:").trim().chars().take(120).collect::<String>());
+    }
+    crate::status::push("action", &label, Some(name), ok);
+    out
+}
+
+fn execute_inner(name: &str, args: &Value) -> String {
     let s = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
     let b = |k: &str| args.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
     let result = match name {
