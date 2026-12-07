@@ -24,3 +24,15 @@ async function choose(provider) {
 buttons.forEach(b => b.addEventListener('click', () => choose(b.dataset.provider)));
 
 choose(localStorage.getItem('provider') || 'gemini');
+
+// Case « Lancer au démarrage » : ajoute/retire Synaptic de ~/.config/autostart.
+const autostart = document.getElementById('autostart-toggle');
+invoke('get_autostart').then(on => autostart.checked = on);
+autostart.addEventListener('change', async () => {
+    try {
+        autostart.checked = await invoke('set_autostart', { enabled: autostart.checked });
+    } catch (err) {
+        autostart.checked = !autostart.checked;
+        message.textContent = '⚠ ' + err;
+    }
+});

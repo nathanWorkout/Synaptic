@@ -10,6 +10,7 @@ pub mod input;
 pub mod windows;
 pub mod browser;
 pub mod desktop;
+pub mod system;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -35,6 +36,17 @@ fn set_provider(provider: String) -> Result<String, String> {
     llm::USE_OPENAI.store(use_openai, Ordering::Relaxed);
     println!("[Mode] {}", llm::provider_name());
     Ok(get_provider())
+}
+
+#[tauri::command]
+fn get_autostart() -> bool {
+    system::autostart_enabled()
+}
+
+#[tauri::command]
+fn set_autostart(enabled: bool) -> Result<bool, String> {
+    system::set_autostart(enabled)?;
+    Ok(system::autostart_enabled())
 }
 
 #[tauri::command]
@@ -74,11 +86,11 @@ fn enable_webview_microphone(app: &tauri::App) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    dotenvy::dotenv().ok();
+    system::load_env();
     let running = Arc::new(AtomicBool::new(true));
 
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![speak, set_provider, get_provider])
+        .invoke_handler(tauri::generate_handler![speak, set_provider, get_provider, get_autostart, set_autostart])
         .setup({
             let running = running.clone();
             move |app| {
@@ -92,6 +104,14 @@ pub fn run() {
 
                 #[cfg(target_os = "linux")]
                 enable_webview_microphone(app);
+
+                // Lancé au démarrage de session (--minimized) : fenêtre réduite, mais déjà à l'écoute.
+                if std::env::args().any(|a| a == "--minimized") {
+                    use tauri::Manager;
+                    if let Some(w) = app.get_webview_window("main") {
+                        w.minimize().ok();
+                    }
+                }
 
                 // Les applis du bureau exposent leur interface (boutons, champs…) à Synaptic.
                 desktop::enable_accessibility();
