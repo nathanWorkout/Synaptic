@@ -1,182 +1,113 @@
 <!DOCTYPE html>
-<html lang="fr">
+<html>
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Synaptic</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="settings.css">
+  <title>Synaptic</title>
 </head>
 <body>
-  <div class="app" id="app" data-state="idle">
+  <div id="transcription"></div>
 
-    <!-- ============ Scène : le neurone ============ -->
-    <main class="stage">
-      <header class="stage-head">
-        <div class="brand">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.2"/><path d="M12 7.8V2.5M15.6 9.9l4.6-2.7M15.6 14.1l4.6 2.7M12 16.2v5.3M8.4 14.1l-4.6 2.7M8.4 9.9 3.8 7.2"/></svg>
-          <span>Synaptic</span>
-        </div>
-        <div class="chips">
-          <span class="chip" id="wake-chip" hidden></span>
-          <span class="chip chip-mode" id="mode-chip"></span>
-        </div>
-      </header>
+  <!-- Choix du « cerveau » : Gemini (gratuit) ou ChatGPT (OpenAI) -->
+  <div id="provider-switch">
+    <button data-provider="gemini">Gemini · gratuit</button>
+    <button data-provider="openai">ChatGPT</button>
+  </div>
+  <label id="autostart">
+    <input type="checkbox" id="autostart-toggle">
+    Lancer au démarrage
+  </label>
 
-      <div class="neuron" id="neuron">
-        <canvas id="neuron-canvas" aria-hidden="true"></canvas>
+  <!-- Accès aux réglages -->
+  <button id="settings-open" type="button" title="Réglages (Ctrl+,)" aria-label="Réglages">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+  </button>
+  <div id="corner-status"></div>
+
+  <!-- ================= Page Réglages ================= -->
+  <section id="settings" hidden aria-label="Réglages">
+    <header class="set-head">
+      <h1>Réglages</h1>
+      <button id="settings-close" type="button" aria-label="Fermer les réglages" title="Fermer (Échap)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+    </header>
+
+    <div class="set-body">
+      <div class="update" id="update" hidden>
+        <span id="update-text">Nouvelle version disponible</span>
+        <button class="btn primary" id="update-btn" type="button">Installer et redémarrer</button>
+        <div class="bar" id="update-bar" hidden><span></span></div>
       </div>
 
-      <section class="caption" aria-live="polite">
-        <p class="status-title" id="status-title">Dis « Synaptic »</p>
-        <p class="status-detail" id="status-detail">Je t'écoute dès que tu m'appelles.</p>
-        <p class="heard" id="heard" hidden></p>
-        <p class="reply" id="reply" hidden></p>
-        <div class="onboard" id="onboard" hidden>
-          <p id="onboard-text"></p>
-          <button class="btn btn-primary" id="onboard-btn" type="button">Ouvrir les réglages</button>
-        </div>
-      </section>
+      <div class="group">
+        <h2>Micro</h2>
+        <label class="row"><span>Couper le micro<small>Raccourci : M</small></span><input type="checkbox" class="switch" id="s-muted"></label>
+        <label class="row"><span>Détection locale de « Synaptic »<small id="wake-state">Rien n'est envoyé sur internet avant que tu dises « Synaptic ».</small></span><input type="checkbox" class="switch" id="s-local-wake"></label>
+        <div class="bar" id="wake-bar" hidden><span></span></div>
+        <label class="row"><span>Enchaîner sans redire « Synaptic »<small id="s-follow-out"></small></span><input type="range" id="s-follow" min="0" max="60" step="5"></label>
+        <div class="row"><span>Raccourci clavier pour parler<small>À coller dans Configuration du système › Raccourcis › Nouvelle commande</small></span><button class="btn" id="copy-shortcut" type="button">Copier la commande</button></div>
+      </div>
 
-      <footer class="dock">
-        <button class="round" id="mute-btn" type="button" aria-pressed="false" aria-label="Couper le micro" title="Couper le micro (M)">
-          <svg viewBox="0 0 24 24" class="ico-mic"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
-          <svg viewBox="0 0 24 24" class="ico-mic-off"><path d="M15 10V6a3 3 0 0 0-5.7-1.3M9 9v2a3 3 0 0 0 4.6 2.5M5.5 11a6.5 6.5 0 0 0 10.3 5.3M18.5 11c0 .9-.2 1.8-.5 2.6M12 17.5V21M4 4l16 16"/></svg>
-        </button>
-        <button class="talk" id="talk-btn" type="button" title="Parler (Espace)">
-          <span class="talk-ring" aria-hidden="true"></span>
-          <span id="talk-label">Parler</span>
-        </button>
-        <button class="round" id="stop-btn" type="button" aria-label="Arrêter de parler" title="Arrêter (Échap)" disabled>
-          <svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></svg>
-        </button>
-        <form class="ask" id="ask-form" autocomplete="off">
-          <label class="sr" for="ask-input">Écrire une demande</label>
-          <input id="ask-input" type="text" placeholder="Ou écris ta demande…" spellcheck="true">
-          <button class="ask-send" type="submit" aria-label="Envoyer la demande">
-            <svg viewBox="0 0 24 24"><path d="M5 12h13M13 6l6 6-6 6"/></svg>
-          </button>
-        </form>
-      </footer>
-    </main>
+      <div class="group">
+        <h2>Cerveau et voix</h2>
+        <label class="row"><span>Modèle ChatGPT</span>
+          <select id="s-openai-model">
+            <option value="gpt-5-mini">gpt-5-mini (conseillé)</option>
+            <option value="gpt-4.1-mini">gpt-4.1-mini (rapide)</option>
+            <option value="gpt-5-nano">gpt-5-nano (moins cher)</option>
+            <option value="gpt-5">gpt-5 (plus malin, plus lent)</option>
+          </select></label>
+        <label class="row"><span>Réflexion</span>
+          <select id="s-reasoning">
+            <option value="minimal">Minimale</option>
+            <option value="low">Courte (conseillé)</option>
+            <option value="medium">Moyenne (lent)</option>
+          </select></label>
+        <label class="row"><span>Modèle Gemini</span>
+          <select id="s-gemini-model">
+            <option value="gemini-flash-lite-latest">Flash-Lite (rapide)</option>
+            <option value="gemini-flash-latest">Flash (plus malin)</option>
+          </select></label>
+        <div class="row"><span>Voix ChatGPT</span>
+          <span class="inline"><select id="s-voice"></select><button class="btn" id="voice-test" type="button">Écouter</button></span></div>
+      </div>
 
-    <!-- ============ Panneau : journal et réglages ============ -->
-    <aside class="panel">
-      <nav class="tabs" role="tablist">
-        <button role="tab" id="tab-journal" aria-selected="true" aria-controls="view-journal" type="button">Journal</button>
-        <button role="tab" id="tab-settings" aria-selected="false" aria-controls="view-settings" type="button">Réglages</button>
-      </nav>
+      <div class="group">
+        <h2>Clés API</h2>
+        <p class="hint">Gardées uniquement sur ce PC (~/.config/synaptic/.env).</p>
+        <div id="keys"></div>
+      </div>
 
-      <!-- Journal -->
-      <section class="view" id="view-journal" role="tabpanel" aria-labelledby="tab-journal">
-        <div class="journal-head">
-          <div class="segmented" role="radiogroup" aria-label="Cerveau">
-            <button type="button" role="radio" data-provider="gemini">Gemini <small>gratuit</small></button>
-            <button type="button" role="radio" data-provider="openai">ChatGPT</button>
-          </div>
-          <button class="link-btn" id="new-convo" type="button">Nouvelle conversation</button>
-        </div>
-        <p class="cost" id="cost"></p>
-        <ol class="journal" id="journal"></ol>
-        <div class="journal-empty" id="journal-empty">
-          <p class="empty-title">Rien pour l'instant</p>
-          <p>Essaie : <q>Synaptic, ouvre mon dossier Dev</q>, <q>quel temps fait-il demain ?</q> ou <q>mets Firefox en plein écran</q>.</p>
-        </div>
-      </section>
+      <div class="group">
+        <h2>Autorisations</h2>
+        <div id="perms"></div>
+      </div>
 
-      <!-- Réglages -->
-      <section class="view" id="view-settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
-        <form id="settings-form" autocomplete="off">
+      <div class="group">
+        <h2>Dépenses</h2>
+        <div class="row"><span>Aujourd'hui</span><b id="cost-today">0,00 $</b></div>
+        <div class="row"><span>Ce mois-ci</span><b id="cost-month">0,00 $</b></div>
+      </div>
 
-          <fieldset>
-            <legend>Cerveau</legend>
-            <div class="field">
-              <label for="s-openai-model">Modèle ChatGPT</label>
-              <select id="s-openai-model">
-                <option value="gpt-5-mini">gpt-5-mini, équilibré (conseillé)</option>
-                <option value="gpt-4.1-mini">gpt-4.1-mini, le plus rapide</option>
-                <option value="gpt-5-nano">gpt-5-nano, le moins cher</option>
-                <option value="gpt-5">gpt-5, le plus malin, plus lent</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="s-reasoning">Réflexion</label>
-              <select id="s-reasoning">
-                <option value="minimal">Minimale, réponse immédiate</option>
-                <option value="low">Courte, conseillé</option>
-                <option value="medium">Moyenne, environ 15 s</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="s-gemini-model">Modèle Gemini</label>
-              <select id="s-gemini-model">
-                <option value="gemini-flash-lite-latest">Flash-Lite, rapide, plus de quota</option>
-                <option value="gemini-flash-latest">Flash, plus malin, plus lent</option>
-              </select>
-            </div>
-          </fieldset>
+      <div class="group">
+        <h2>Dernières actions</h2>
+        <ol id="history"></ol>
+        <p class="hint" id="history-empty">Rien pour l'instant.</p>
+        <div class="row"><span>Repartir de zéro<small>Oublie la conversation en cours</small></span><button class="btn" id="new-convo" type="button">Nouvelle conversation</button></div>
+      </div>
 
-          <fieldset>
-            <legend>Voix</legend>
-            <p class="hint">Voix OpenAI, utilisée en mode ChatGPT. En mode gratuit, Synaptic utilise la voix du système.</p>
-            <div class="voices" id="voices"></div>
-          </fieldset>
+      <div class="row foot"><span id="version"></span><button class="btn" id="check-update" type="button">Rechercher une mise à jour</button></div>
+    </div>
+  </section>
 
-          <fieldset>
-            <legend>Clés API</legend>
-            <p class="hint">Enregistrées uniquement sur ce PC, dans <code>~/.config/synaptic/.env</code>.</p>
-            <div class="keys" id="keys"></div>
-          </fieldset>
-
-          <fieldset>
-            <legend>Écoute</legend>
-            <label class="toggle">
-              <input type="checkbox" id="s-local-wake">
-              <span class="toggle-ui" aria-hidden="true"></span>
-              <span class="toggle-text">
-                <strong>Détection locale de « Synaptic »</strong>
-                <small>Rien ne quitte ton PC avant que tu dises « Synaptic ». Modèle de 60 Mo, téléchargé une fois.</small>
-              </span>
-            </label>
-            <div class="progress" id="wake-progress" hidden><span></span></div>
-            <div class="field">
-              <label for="s-follow">Enchaîner sans redire « Synaptic » <output id="s-follow-out"></output></label>
-              <input type="range" id="s-follow" min="0" max="60" step="5">
-            </div>
-            <label class="toggle">
-              <input type="checkbox" id="s-autostart">
-              <span class="toggle-ui" aria-hidden="true"></span>
-              <span class="toggle-text">
-                <strong>Lancer au démarrage</strong>
-                <small>Synaptic démarre caché dans la barre système, déjà à l'écoute.</small>
-              </span>
-            </label>
-            <div class="shortcut">
-              <p><strong>Raccourci clavier pour parler</strong></p>
-              <p class="hint">Dans Configuration du système › Clavier › Raccourcis › Ajouter une commande, colle :</p>
-              <div class="copyline"><code id="shortcut-cmd">Synaptic --ecouter</code><button class="btn btn-small" type="button" id="copy-shortcut">Copier</button></div>
-            </div>
-          </fieldset>
-
-          <fieldset>
-            <legend>Ce que Synaptic a le droit de faire</legend>
-            <div class="perms" id="perms"></div>
-          </fieldset>
-
-          <fieldset>
-            <legend>Dépenses</legend>
-            <p class="hint" id="cost-detail"></p>
-            <button class="btn btn-small" type="button" data-open="https://platform.openai.com/usage">Voir le détail sur OpenAI</button>
-          </fieldset>
-
-          <p class="version" id="version"></p>
-        </form>
-      </section>
-    </aside>
-  </div>
-
-  <div class="toast" id="toast" role="status" hidden></div>
-
-  <script src="neuron.js"></script>
-  <script src="app.js"></script>
+  <script src="three.min.js"></script>
+  <script type="module" src="model.js"></script>
+  <canvas id="wave"></canvas>
+  <script type="module" src="line.js"></script>
+  <script type="module" src="transcription.js"></script>
+  <script type="module" src="provider.js"></script>
+  <script type="module" src="settings.js"></script>
 </body>
 </html>

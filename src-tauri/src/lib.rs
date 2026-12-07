@@ -9,6 +9,7 @@ pub mod status;
 pub mod system;
 pub mod tools;
 pub mod tts;
+pub mod update;
 pub mod usage;
 pub mod wake;
 pub mod windows;
@@ -108,6 +109,16 @@ fn download_wake_model() {
     wake::prepare();
 }
 
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Result<Option<serde_json::Value>, String> {
+    update::check(&app).await
+}
+
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<(), String> {
+    update::install(app).await
+}
+
 /// Ouvre une page d'aide dans le navigateur (liste fermée de sites).
 #[tauri::command]
 fn open_external(url: String) -> Result<(), String> {
@@ -173,6 +184,34 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Sous Linux, WebKitGTK désactive le micro par défaut : sans ça, `getUserMedia`
+/// échoue dans l'UI et la vague animée (line.js) ne réagit pas à la voix.
+#[cfg(target_os = "linux")]
+fn enable_webview_microphone(app: &tauri::App) {
+    use webkit2gtk::glib::prelude::Cast;
+    use webkit2gtk::{PermissionRequestExt, SettingsExt, UserMediaPermissionRequest, WebViewExt};
+
+    let Some(window) = app.get_webview_window("main") else { return };
+    window
+        .with_webview(|webview| {
+            let view = webview.inner();
+            if let Some(settings) = WebViewExt::settings(&view) {
+                settings.set_enable_media_stream(true);
+                settings.set_media_playback_requires_user_gesture(false);
+            }
+            // N'accepte automatiquement que les demandes d'accès micro/caméra.
+            view.connect_permission_request(|_, request| {
+                if request.downcast_ref::<UserMediaPermissionRequest>().is_some() {
+                    request.allow();
+                    true
+                } else {
+                    false
+                }
+            });
+        })
+        .ok();
+}
+
 // ---------------------------------------------------------------- démarrage
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -190,9 +229,11 @@ pub fn run() {
                 show_window(app);
             }
         }))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             get_state, save_settings, set_key, set_muted, listen_now, stop_speaking, submit_text,
-            preview_voice, new_conversation, set_autostart, download_wake_model, open_external
+            preview_voice, new_conversation, set_autostart, download_wake_model, open_external,
+            check_update, install_update
         ])
         .setup({
             let running = running.clone();
@@ -203,6 +244,8 @@ pub fn run() {
                     )?;
                 }
                 status::init(app.handle().clone());
+                #[cfg(target_os = "linux")]
+                enable_webview_microphone(app);
 
                 if let Err(e) = build_tray(app) {
                     eprintln!("[Barre système] indisponible : {e}");
@@ -231,6 +274,7 @@ pub fn run() {
                 }
 
                 std::thread::spawn(move || audio::record_and_transcribe(running));
+                update::check_in_background(app.handle().clone());
 
                 if std::env::args().any(|a| a == "--ecouter") {
                     audio::listen_now();
