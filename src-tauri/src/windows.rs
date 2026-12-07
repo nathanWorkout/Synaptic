@@ -125,3 +125,19 @@ pub fn wait_and_activate(names: &[&str], secs: u64) -> Option<String> {
         std::thread::sleep(std::time::Duration::from_millis(300));
     }
 }
+
+/// (id, pid, libellé) de la fenêtre active, ou de la première fenêtre correspondant à `name`.
+pub fn target(name: Option<&str>) -> Result<(String, u32, String), String> {
+    let w = match name.map(str::trim).filter(|n| !n.is_empty() && !n.eq_ignore_ascii_case("active")) {
+        Some(n) => find(n)?.into_iter().next()
+            .ok_or_else(|| format!("aucune fenêtre ne correspond à '{n}'"))?,
+        None => describe(&kdotool(&["getactivewindow"])?),
+    };
+    let pid: u32 = kdotool(&["getwindowpid", &w.id])?
+        .trim().parse().map_err(|_| "pid de la fenêtre inconnu".to_string())?;
+    Ok((w.id.clone(), pid, w.label()))
+}
+
+pub fn activate_id(id: &str) -> Result<(), String> {
+    kdotool(&["windowactivate", id]).map(|_| ())
+}

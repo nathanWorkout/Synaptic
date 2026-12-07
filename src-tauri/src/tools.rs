@@ -77,6 +77,99 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
             }),
         ),
         (
+            "page_lire",
+            "Lit l'onglet actif de Firefox : titre, adresse, liste NUMÉROTÉE des liens/boutons/champs, et le texte. \
+             À utiliser pour résumer une page, ou avant page_cliquer / page_remplir pour connaître les numéros.",
+            json!({ "type": "object", "properties": {} }),
+        ),
+        (
+            "page_cliquer",
+            "Clique sur l'élément numéro N de l'onglet actif (numéros donnés par page_lire).",
+            json!({
+                "type": "object",
+                "properties": { "numero": { "type": "integer" } },
+                "required": ["numero"]
+            }),
+        ),
+        (
+            "page_remplir",
+            "Remplace le contenu du champ numéro N par un texte, et appuie sur Entrée si valider=true.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "numero": { "type": "integer" },
+                    "texte": { "type": "string" },
+                    "valider": { "type": "boolean" }
+                },
+                "required": ["numero", "texte", "valider"]
+            }),
+        ),
+        (
+            "page_aller",
+            "Ouvre une adresse dans l'onglet actif de Firefox (au lieu d'un nouvel onglet).",
+            json!({
+                "type": "object",
+                "properties": { "url": { "type": "string" } },
+                "required": ["url"]
+            }),
+        ),
+        (
+            "page_action",
+            "Action sur l'onglet actif : défiler vers le bas/haut, page précédente (retour), suivante, recharger.",
+            json!({
+                "type": "object",
+                "properties": { "action": { "type": "string", "enum": ["bas", "haut", "retour", "suivant", "recharger"] } },
+                "required": ["action"]
+            }),
+        ),
+        (
+            "ouvrir_fichier",
+            "Ouvre un fichier texte dans un éditeur (kwrite par défaut, ou kate). Si le fichier n'existe pas, \
+             l'éditeur l'ouvre vide et il sera créé quand l'utilisateur enregistre (Ctrl+S).",
+            json!({
+                "type": "object",
+                "properties": {
+                    "chemin": { "type": "string", "description": "Chemin du fichier (~/..., absolu, ou relatif au dossier courant)" },
+                    "application": { "type": "string", "enum": ["kwrite", "kate", "defaut"] }
+                },
+                "required": ["chemin", "application"]
+            }),
+        ),
+        (
+            "app_lire",
+            "Lit la fenêtre d'une application du bureau (KDE/GTK) : liste NUMÉROTÉE des boutons, menus, champs \
+             et zones de texte (avec leur contenu). 'application' = nom de l'appli (ex: kwrite, dolphin) ou \
+             'active'. Équivalent de page_lire pour les applications (pas pour Firefox : utilise page_lire).",
+            json!({
+                "type": "object",
+                "properties": { "application": { "type": "string" } },
+                "required": ["application"]
+            }),
+        ),
+        (
+            "app_cliquer",
+            "Active l'élément numéro N de la dernière fenêtre lue avec app_lire (bouton, menu, case…).",
+            json!({
+                "type": "object",
+                "properties": { "numero": { "type": "integer" } },
+                "required": ["numero"]
+            }),
+        ),
+        (
+            "app_ecrire",
+            "Place le curseur dans la zone de texte numéro N (lue avec app_lire) et y tape un texte \
+             (ajouté à l'endroit du curseur). Utilise '\\n' pour les retours à la ligne.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "numero": { "type": "integer" },
+                    "texte": { "type": "string" },
+                    "valider": { "type": "boolean", "description": "true pour appuyer sur Entrée après" }
+                },
+                "required": ["numero", "texte", "valider"]
+            }),
+        ),
+        (
             "lister_fenetres",
             "Liste les fenêtres ouvertes (application — titre), en indiquant la fenêtre active.",
             json!({ "type": "object", "properties": {} }),
@@ -215,6 +308,17 @@ pub fn execute(name: &str, args: &Value) -> String {
         "lancer_app" => lancer_app(&s("nom")),
         "chercher_paquet" => chercher_paquet(&s("nom")),
         "recherche_web" => crate::llm::web_search(&s("question")),
+        "page_lire" => crate::browser::read_page(),
+        "page_cliquer" => crate::browser::click(args.get("numero").and_then(|v| v.as_u64()).unwrap_or(0)),
+        "page_remplir" => crate::browser::fill(
+            args.get("numero").and_then(|v| v.as_u64()).unwrap_or(0), &s("texte"), b("valider")),
+        "page_aller" => crate::browser::navigate(&s("url")),
+        "page_action" => crate::browser::page_action(&s("action")),
+        "ouvrir_fichier" => crate::desktop::open_file(&s("chemin"), &s("application")),
+        "app_lire" => crate::desktop::read(Some(&s("application"))),
+        "app_cliquer" => crate::desktop::click(args.get("numero").and_then(|v| v.as_u64()).unwrap_or(0)),
+        "app_ecrire" => crate::desktop::write(
+            args.get("numero").and_then(|v| v.as_u64()).unwrap_or(0), &s("texte"), b("valider")),
         "lister_fenetres" => crate::windows::list(),
         "fenetre" => crate::windows::act(&s("action"), &s("nom")),
         "taper_texte" => crate::input::type_text(&s("texte"), b("terminal")),
@@ -364,6 +468,10 @@ fn ouvrir_url(url: &str) -> Result<String, String> {
     let url = url.trim();
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err("seules les adresses http(s) sont autorisées".into());
+    }
+    // Firefox pilotable : nouvel onglet suivi par Synaptic (pour pouvoir lire/cliquer ensuite).
+    if let Ok(msg) = crate::browser::open_in_new_tab(url) {
+        return Ok(msg);
     }
     spawn_detached(Command::new("xdg-open").arg(url))?;
     Ok(format!("ouvert: {url}"))

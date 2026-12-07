@@ -8,6 +8,8 @@ pub mod tts;
 pub mod tools;
 pub mod input;
 pub mod windows;
+pub mod browser;
+pub mod desktop;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -90,6 +92,16 @@ pub fn run() {
 
                 #[cfg(target_os = "linux")]
                 enable_webview_microphone(app);
+
+                // Les applis du bureau exposent leur interface (boutons, champs…) à Synaptic.
+                desktop::enable_accessibility();
+
+                // Raccourci Firefox « pilotable » (une seule fois).
+                match browser::install_firefox_launcher() {
+                    Ok(true) => println!("[Firefox] raccourci pilotable installé : relance Firefox pour l'activer"),
+                    Ok(false) => {}
+                    Err(e) => eprintln!("[Firefox] raccourci non installé : {e}"),
+                }
 
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
