@@ -26,6 +26,12 @@ fn set_current_dir(p: &Path) {
 pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
     vec![
         (
+            "infos_systeme",
+            "Infos sur le PC, lues à l'instant : date et heure, batterie, mémoire, disque, processeur, \
+             réseau, volume, système, depuis quand il est allumé. Lecture seule.",
+            json!({ "type": "object", "properties": {} }),
+        ),
+        (
             "trouver_dossier",
             "Cherche un dossier par son nom (approximatif : espaces, tirets, majuscules et accents ignorés) \
              dans le dossier personnel de l'utilisateur. À utiliser AVANT d'ouvrir un dossier dont \
@@ -299,6 +305,7 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
 fn allowed(name: &str) -> bool {
     let p = crate::settings::get().permissions;
     match name {
+        "infos_systeme" => true, // lecture seule, rien de sensible
         "trouver_dossier" | "lister_dossier" | "ouvrir_dossier" | "ouvrir_terminal" | "ouvrir_fichier" => p.fichiers,
         "lancer_app" | "ouvrir_url" => p.applications,
         "chercher_paquet" | "installer_paquet" => p.installation,
@@ -322,6 +329,7 @@ fn describe(name: &str, args: &Value) -> String {
     let n = |k: &str| args.get(k).map(|v| v.to_string()).unwrap_or_default();
     let short = |t: String| if t.chars().count() > 60 { format!("{}…", t.chars().take(60).collect::<String>()) } else { t };
     match name {
+        "infos_systeme" => "Regarde les infos du PC".into(),
         "trouver_dossier" => format!("Cherche le dossier « {} »", s("nom")),
         "lister_dossier" => format!("Regarde le contenu de {}", s("chemin")),
         "ouvrir_dossier" => format!("Ouvre le dossier {}", s("chemin")),
@@ -371,6 +379,7 @@ fn execute_inner(name: &str, args: &Value) -> String {
     let s = |k: &str| args.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
     let b = |k: &str| args.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
     let result = match name {
+        "infos_systeme" => Ok(crate::sysinfo::report()),
         "trouver_dossier" => trouver_dossier(&s("nom")),
         "lister_dossier" => lister_dossier(&s("chemin")),
         "ouvrir_dossier" => ouvrir_dossier(&s("chemin")),

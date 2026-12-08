@@ -59,7 +59,10 @@ Quand tu ne sais pas:\n\
 /// Prompt système + contexte du moment (dossier courant, dossier perso).
 fn system_prompt() -> String {
     format!(
-        "{SYSTEM_PROMPT}\n\nContexte:\n- Dossier personnel: {}\n- Dossier courant: {}",
+        "{SYSTEM_PROMPT}\n\nContexte:\n- Maintenant : {} (réponds directement si on te demande l'heure \
+         ou la date ; pour la batterie, la mémoire, le disque, le réseau, etc. utilise infos_systeme)\n\
+         - Dossier personnel: {}\n- Dossier courant: {}",
+        crate::sysinfo::now(),
         tools::home().display(),
         tools::current_dir().display()
     )

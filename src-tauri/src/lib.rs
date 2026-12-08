@@ -6,6 +6,7 @@ pub mod input;
 pub mod llm;
 pub mod settings;
 pub mod status;
+pub mod sysinfo;
 pub mod system;
 pub mod tools;
 pub mod tts;
