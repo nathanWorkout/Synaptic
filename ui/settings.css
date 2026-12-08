@@ -220,3 +220,17 @@ input[type=range] { width: 160px; accent-color: rgb(68, 136, 255); }
     .row { flex-wrap: wrap; }
     input[type=range] { width: 100%; }
 }
+
+/* ---------- routines ---------- */
+.routine { padding: 10px 0; border-top: 1px solid rgba(68, 136, 255, 0.08); }
+.routine:first-child { border-top: none; }
+.routine-top { display: flex; gap: 8px; align-items: center; }
+.routine-top input { flex: 1; min-width: 0; }
+.routine input, .routine textarea {
+    font: inherit; font-size: 13px; color: rgb(220, 230, 250);
+    background: rgba(5, 10, 25, 0.7); border: 1px solid rgba(68, 136, 255, 0.25);
+    border-radius: 8px; padding: 8px 10px; outline: none;
+}
+.routine input { font-weight: 600; }
+.routine textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 8px; min-height: 70px; resize: vertical; line-height: 1.45; }
+.routine input:focus, .routine textarea:focus { border-color: rgb(68, 136, 255); }

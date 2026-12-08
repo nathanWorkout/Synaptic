@@ -57,7 +57,7 @@ fn ydotool_raw(args: &[&str]) -> Result<(), String> {
     }
 }
 
-fn ydotool(args: &[&str]) -> Result<(), String> {
+pub fn ydotool(args: &[&str]) -> Result<(), String> {
     ensure_daemon()?;
     ydotool_raw(args)
 }

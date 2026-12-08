@@ -57,6 +57,19 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
             }),
         ),
         (
+            "deezer_ouvrir",
+            "Ouvre une playlist, un album, un artiste ou un titre dans l'appli Deezer à partir de son lien \
+             (https://www.deezer.com/…/playlist/123 ou lien de partage link.deezer.com). jouer=true pour le lancer.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "lien": { "type": "string" },
+                    "jouer": { "type": "boolean" }
+                },
+                "required": ["lien", "jouer"]
+            }),
+        ),
+        (
             "chercher_fichier",
             "Cherche des fichiers TOI-MÊME (ne demande jamais le nom exact à l'utilisateur). Par nom approché \
              (mots : donne plusieurs variantes, en français ET en anglais, et des abréviations, ex. lettre de \
@@ -356,7 +369,7 @@ fn allowed(name: &str) -> bool {
     match name {
         "infos_systeme" => true, // lecture seule, rien de sensible
         "chercher_fichier" | "trouver_dossier" | "lister_dossier" | "ouvrir_dossier" | "ouvrir_terminal" | "ouvrir_fichier" => p.fichiers,
-        "lancer_app" | "ouvrir_url" | "volume" | "media" => p.applications,
+        "lancer_app" | "ouvrir_url" | "volume" | "media" | "deezer_ouvrir" => p.applications,
         "chercher_paquet" | "installer_paquet" => p.installation,
         "taper_texte" | "touches" | "clic_souris" | "defiler" | "attendre" => p.clavier_souris,
         "lister_fenetres" | "fenetre" => p.fenetres,
@@ -384,6 +397,7 @@ fn describe(name: &str, args: &Value) -> String {
                 .into_iter().find(|v| !v.is_empty()).unwrap_or_default();
             if s("dossier").is_empty() { format!("Cherche « {what} »") } else { format!("Cherche « {what} » dans {}", s("dossier")) }
         }
+        "deezer_ouvrir" => if args.get("jouer").and_then(|v| v.as_bool()).unwrap_or(false) { "Lance la playlist Deezer".into() } else { "Ouvre Deezer".into() },
         "volume" => match s("action").as_str() {
             "regler" => format!("Volume à {} %", n("valeur")),
             "etat" => "Regarde le volume".into(),
@@ -443,6 +457,7 @@ fn execute_inner(name: &str, args: &Value) -> String {
         "chercher_fichier" => crate::files::search(&s("mots"), &s("type"), &s("dossier"), &s("extension"), &s("contenu")),
         "volume" => crate::media::volume(&s("action"), args.get("valeur").and_then(|v| v.as_i64())),
         "media" => crate::media::media(&s("action")),
+        "deezer_ouvrir" => crate::deezer::open(&s("lien"), b("jouer")),
         "trouver_dossier" => trouver_dossier(&s("nom")),
         "lister_dossier" => lister_dossier(&s("chemin")),
         "ouvrir_dossier" => ouvrir_dossier(&s("chemin")),

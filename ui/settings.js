@@ -74,8 +74,61 @@ function render() {
     renderPerms();
     renderCost();
     renderHistory();
+    renderRoutines();
     renderCorner();
 }
+
+// ---------- routines ----------
+let routineTimer = null;
+function saveRoutines() {
+    clearTimeout(routineTimer);
+    routineTimer = setTimeout(async () => {
+        try { S.routines = await invoke('save_routines', { list: S.routines.filter(r => r.nom.trim()) }); note('Routines enregistrées'); }
+        catch (err) { note('⚠ ' + err); }
+    }, 600);
+}
+
+function renderRoutines() {
+    const box = $('routines');
+    box.replaceChildren();
+    S.routines = S.routines || [];
+    S.routines.forEach((r, i) => {
+        const row = document.createElement('div');
+        row.className = 'routine';
+        row.innerHTML = `
+            <div class="routine-top">
+                <input type="text" spellcheck="false" placeholder="Nom (ex : travail)">
+                <button class="btn try" type="button">Lancer</button>
+                <button class="btn del" type="button">Supprimer</button>
+            </div>
+            <textarea spellcheck="true" placeholder="Ex : ouvre https://github.com dans Firefox, lance la playlist https://www.deezer.com/fr/playlist/… dans Deezer, ouvre Konsole dans mon dossier Nathan-OS"></textarea>`;
+        const name = row.querySelector('input'), steps = row.querySelector('textarea');
+        name.value = r.nom;
+        steps.value = r.etapes;
+        name.addEventListener('input', () => { r.nom = name.value; saveRoutines(); });
+        steps.addEventListener('input', () => { r.etapes = steps.value; saveRoutines(); });
+        row.querySelector('.try').addEventListener('click', () => {
+            if (!r.nom.trim()) return note('Donne-lui un nom d\'abord');
+            invoke('submit_text', { text: `routine ${r.nom}` }).then(() => note(`Routine ${r.nom} lancée`)).catch(err => note('⚠ ' + err));
+        });
+        const del = row.querySelector('.del');
+        del.addEventListener('click', () => {
+            if (del.dataset.confirm !== '1') { del.dataset.confirm = '1'; del.textContent = 'Confirmer'; return; }
+            S.routines.splice(i, 1);
+            renderRoutines();
+            saveRoutines();
+        });
+        box.appendChild(row);
+    });
+    $('routines-empty').textContent = S.routines.length ? '' : 'Aucune routine pour l\'instant.';
+}
+
+$('routine-add').addEventListener('click', () => {
+    S.routines.push({ nom: '', etapes: '' });
+    renderRoutines();
+    const inputs = $('routines').querySelectorAll('.routine input');
+    inputs[inputs.length - 1]?.focus();
+});
 
 function renderWake(p) {
     const el = $('wake-state'), bar = $('wake-bar');

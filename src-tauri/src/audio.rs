@@ -140,7 +140,14 @@ fn run_request(text: String, follow_up: bool) {
         status::push("user", &text, None, true);
     }
     // Phrase captée sans « Synaptic » : l'IA peut décider que ce n'était pas pour elle.
-    let question = if follow_up {
+    // « Routine travail » : les étapes écrites dans les Réglages, exécutées par l'IA.
+    let routine = crate::routines::find(&text);
+    if let Some(r) = &routine {
+        println!("[Routine] {}", r.nom);
+    }
+    let question = if let Some(r) = &routine {
+        crate::routines::instructions(r)
+    } else if follow_up {
         format!("(Phrase entendue sans « Synaptic », juste après ta réponse. Si ce n'est pas clairement une \
                  demande ou une réponse qui t'est adressée — bruit, phrase coupée, quelqu'un qui parle à \
                  quelqu'un d'autre — réponds exactement {SILENT_REPLY} et rien d'autre.)\n{text}")
