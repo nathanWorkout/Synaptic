@@ -98,6 +98,29 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
             }),
         ),
         (
+            "rappel",
+            "Rappels et minuteurs. creer : texte (ce qu'il faut rappeler, vide pour un simple minuteur) + \
+             dans_minutes (ex: 20, 0.5, 90) OU heure (\"18:30\", aujourd'hui ou demain si passée). \
+             lister : rappels en attente. annuler : quoi = numéro, mots du rappel, ou \"tout\".",
+            json!({
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["creer", "lister", "annuler"] },
+                    "texte": { "type": "string" },
+                    "dans_minutes": { "type": "number" },
+                    "heure": { "type": "string" },
+                    "quoi": { "type": "string" }
+                },
+                "required": ["action"]
+            }),
+        ),
+        (
+            "dictee",
+            "Lance la dictée : les phrases suivantes de l'utilisateur sont tapées dans la fenêtre active \
+             jusqu'à « fin de dictée ». Pour « écris ce que je dis », « prends en dictée », « dicte ».",
+            json!({ "type": "object", "properties": {} }),
+        ),
+        (
             "memoriser",
             "Retient durablement un fait court sur l'utilisateur ou ses préférences (ex: « Nathan-OS est dans \
              ~/Dev/Nathan-OS », « préfère des réponses très courtes »). À utiliser quand l'utilisateur dit de \
@@ -431,7 +454,8 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
 fn allowed(name: &str) -> bool {
     let p = crate::settings::get().permissions;
     match name {
-        "infos_systeme" | "memoriser" | "oublier" => true, // rien de sensible (secrets refusés)
+        "infos_systeme" | "memoriser" | "oublier" | "rappel" => true,
+        "dictee" => p.clavier_souris, // rien de sensible (secrets refusés)
         "chercher_fichier" | "trouver_dossier" | "lister_dossier" | "ouvrir_dossier" | "ouvrir_terminal" | "ouvrir_fichier" => p.fichiers,
         "lancer_app" | "ouvrir_url" | "volume" | "media" | "deezer_ouvrir" => p.applications,
         "chercher_paquet" | "installer_paquet" => p.installation,
@@ -459,6 +483,8 @@ fn describe(name: &str, args: &Value) -> String {
     match name {
         "infos_systeme" => "Regarde les infos du PC".into(),
         "memoriser" => format!("Retient « {} »", short(s("fait"))),
+        "rappel" => format!("Rappel : {} {}", s("action"), short(s("texte"))),
+        "dictee" => "Lance la dictée".into(),
         "regarder_ecran" => if s("zone") == "fenetre" { "Regarde la fenêtre active".into() } else { "Regarde l'écran".into() },
         "lire_terminal" => "Lit le terminal".into(),
         "konsole_onglets" => format!("Onglets Konsole : {}", s("action")),
@@ -526,6 +552,19 @@ fn execute_inner(name: &str, args: &Value) -> String {
     let result = match name {
         "infos_systeme" => Ok(crate::sysinfo::report()),
         "memoriser" => crate::memory::add(&s("fait")),
+        "rappel" => match s("action").as_str() {
+            "lister" => Ok(crate::reminders::list()),
+            "annuler" => crate::reminders::cancel(&s("quoi")),
+            _ => {
+                let secs = args.get("dans_minutes").and_then(|v| v.as_f64()).map(|m| (m * 60.0).round() as u64);
+                let h = s("heure");
+                let clock = h.replace(['h', 'H'], ":").split_once(':').and_then(|(a, b)| {
+                    Some((a.trim().parse().ok()?, if b.trim().is_empty() { 0 } else { b.trim().parse().ok()? }))
+                });
+                crate::reminders::add(&s("texte"), secs, clock)
+            }
+        },
+        "dictee" => { crate::audio::start_dictation(); Ok("dictée lancée : dis à l'utilisateur, très court, qu'il peut parler et dire « fin de dictée » pour arrêter".into()) }
         "regarder_ecran" => crate::screen::look(&s("question"), &s("zone")),
         "lire_terminal" => crate::konsole::read(args.get("lignes").and_then(|v| v.as_u64()).unwrap_or(80) as usize, &s("onglet")),
         "konsole_onglets" => crate::konsole::tabs(&s("action"), &s("dossier"), &s("nom")),

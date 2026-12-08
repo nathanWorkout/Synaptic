@@ -55,6 +55,34 @@ enum Intent {
     Date,
     MuteMic,
     Game((String, String, bool)),
+    Timer(u64),
+    Dictation,
+}
+
+/// « 10 minutes », « 1 heure 30 », « une demi heure », « 45 secondes » -> secondes.
+fn duration(s: &str) -> Option<u64> {
+    if s.contains("demi heure") { return Some(1800); }
+    if s.contains("quart d heure") { return Some(900); }
+    let words: Vec<&str> = s.split(' ').collect();
+    let num = |w: &str| -> Option<u64> {
+        w.parse().ok().or(match w {
+            "un" | "une" => Some(1), "deux" => Some(2), "trois" => Some(3), "quatre" => Some(4), "cinq" => Some(5),
+            "six" => Some(6), "sept" => Some(7), "huit" => Some(8), "neuf" => Some(9), "dix" => Some(10),
+            "quinze" => Some(15), "vingt" => Some(20), "trente" => Some(30), _ => None,
+        })
+    };
+    let mut total = 0;
+    for (i, w) in words.iter().enumerate() {
+        let Some(n) = num(w) else { continue };
+        let unit = words.get(i + 1).copied().unwrap_or("");
+        total += match unit {
+            "seconde" | "secondes" | "s" | "sec" => n,
+            "minute" | "minutes" | "min" | "mn" => n * 60,
+            "heure" | "heures" | "h" => n * 3600,
+            _ => 0,
+        };
+    }
+    (total > 0).then_some(total)
 }
 
 fn detect(raw: &str) -> Option<Intent> {
@@ -63,6 +91,18 @@ fn detect(raw: &str) -> Option<Intent> {
         return None; // phrase longue : sans doute une vraie demande pour l'IA
     }
 
+
+    // ---- minuteur : « mets un minuteur de 10 minutes », « minuteur 5 minutes »
+    if s.starts_with("minuteur") || s.starts_with("timer") || has_any(&s, &["un minuteur", "le minuteur"]) && !has_any(&s, &["annule", "arrete", "supprime", "combien", "reste"]) {
+        if let Some(secs) = duration(&s) {
+            return Some(Intent::Timer(secs));
+        }
+    }
+    // ---- dictée
+    if ["dictee", "mode dictee", "lance la dictee", "commence la dictee", "ecris ce que je dis", "ecris ce que je vais dire",
+        "prends en dictee", "tape ce que je dis", "tape ce que je vais dire"].contains(&s.as_str()) {
+        return Some(Intent::Dictation);
+    }
 
     // ---- jeu Steam installé : « lance celeste », « joue à celeste »
     for verb in ["lance moi ", "lance ", "lancer ", "demarre ", "joue a ", "jouer a ", "on joue a ", "ouvre le jeu ", "lance le jeu "] {
@@ -184,6 +224,14 @@ pub fn handle(text: &str) -> Option<String> {
             Ok(_) => format!("Je lance {}.", g.0),
             Err(e) => format!("Je n'arrive pas à lancer {} : {e}.", g.0),
         },
+        Intent::Timer(secs) => match crate::reminders::add("", Some(secs), None) {
+            Ok(_) => format!("Minuteur de {} lancé.", crate::reminders::delay_text(secs)),
+            Err(e) => format!("Je n'ai pas pu lancer le minuteur : {e}."),
+        },
+        Intent::Dictation => {
+            crate::audio::start_dictation();
+            "Je t'écoute. Dis « fin de dictée » pour arrêter.".to_string()
+        }
         Intent::MuteMic => {
             crate::audio::set_muted(true);
             crate::status::emit("muted", true);
@@ -224,6 +272,8 @@ mod tests {
             Some(Intent::Date) => "date",
             Some(Intent::MuteMic) => "micro",
             Some(Intent::Game(_)) => "jeu",
+            Some(Intent::Timer(_)) => "minuteur",
+            Some(Intent::Dictation) => "dictee",
             None => "ia",
         }
     }
@@ -247,6 +297,21 @@ mod tests {
             ("Quelle heure il est ?", "heure"),
             ("On est quel jour ?", "date"),
             ("coupe le micro", "micro"),
+            ("Mets un minuteur de 10 minutes.", "minuteur"),
+            ("minuteur 5 minutes", "minuteur"),
+            ("lance un minuteur d'une demi-heure", "minuteur"),
+            ("Écris ce que je dis.", "dictee"),
+            ("mode dictée", "dictee"),
+            ("annule le minuteur", "ia"),
+            ("rappelle-moi dans 20 minutes de sortir le linge", "ia"),
+        ];
+        for (t, k) in cases.iter() {
+            assert_eq!(kind(t), *k, "{t}");
+        }
+        assert_eq!(duration(&simplify("mets un minuteur de 20 secondes")), Some(20));
+        assert_eq!(duration(&simplify("minuteur 1 heure 30 minutes")), Some(5400));
+        assert_eq!(duration(&simplify("un minuteur d une demi heure")), Some(1800));
+        let cases = [
             // Doivent partir à l'IA :
             ("ouvre mon dossier Dev", "ia"),
             ("mets de la musique lofi sur YouTube", "ia"),

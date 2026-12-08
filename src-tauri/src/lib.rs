@@ -13,6 +13,7 @@ pub mod llm;
 pub mod local;
 pub mod media;
 pub mod memory;
+pub mod reminders;
 pub mod routines;
 pub mod screen;
 pub mod settings;
@@ -277,6 +278,7 @@ pub fn run() {
                     )?;
                 }
                 echo::setup(); // avant d'ouvrir le micro
+                reminders::start();
                 status::init(app.handle().clone());
                 #[cfg(target_os = "linux")]
                 enable_webview_microphone(app);

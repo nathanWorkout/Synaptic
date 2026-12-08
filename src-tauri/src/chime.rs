@@ -23,9 +23,13 @@ fn samples() -> Vec<u8> {
 }
 
 pub fn play() {
-    if !crate::settings::get().wake_sound {
-        return;
+    if crate::settings::get().wake_sound {
+        play_always();
     }
+}
+
+/// Joué même si le son « je t'écoute » est désactivé (rappels, fin de dictée).
+pub fn play_always() {
     std::thread::spawn(|| {
         use std::io::Write;
         let Ok(mut child) = Command::new("pw-cat")

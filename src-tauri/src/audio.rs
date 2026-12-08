@@ -34,9 +34,105 @@ const MAX_FOLLOW_UPS: u32 = 3;
 /// Réponse de l'IA qui veut dire « ce n'était pas pour moi » : rien n'est dit ni affiché.
 const SILENT_REPLY: &str = "[silence]";
 
+/// Dictée en cours : chaque phrase est tapée dans la fenêtre active, sans « Synaptic ».
+static DICTATION: AtomicBool = AtomicBool::new(false);
+static DICTATION_LAST: Mutex<Option<Instant>> = Mutex::new(None);
+/// Sans rien dicter pendant ce temps, la dictée s'arrête toute seule.
+const DICTATION_TIMEOUT: Duration = Duration::from_secs(90);
+
+/// En train de transcrire, de réfléchir ou de parler.
+pub fn busy() -> bool {
+    BUSY.load(Ordering::Relaxed) || tts::SPEAKING.load(Ordering::Relaxed)
+}
+
+pub fn start_dictation() {
+    DICTATION.store(true, Ordering::Relaxed);
+    *DICTATION_LAST.lock().unwrap() = Some(Instant::now());
+    LISTEN_NOW.store(false, Ordering::Relaxed);
+    *LAST_REPLY.lock().unwrap() = None;
+    println!("[Dictée] début");
+    // Arrêt automatique après un long silence.
+    std::thread::spawn(|| loop {
+        std::thread::sleep(Duration::from_secs(2));
+        if !DICTATION.load(Ordering::Relaxed) {
+            return;
+        }
+        let idle = DICTATION_LAST.lock().unwrap().map(|t| t.elapsed() > DICTATION_TIMEOUT).unwrap_or(true);
+        if idle && !BUSY.load(Ordering::Relaxed) {
+            stop_dictation("Dictée arrêtée (plus rien entendu)");
+            return;
+        }
+    });
+}
+
+fn stop_dictation(message: &str) {
+    if DICTATION.swap(false, Ordering::Relaxed) {
+        println!("[Dictée] fin");
+        crate::chime::play_always();
+        status::push("info", message, None, true);
+        idle_status();
+    }
+}
+
+/// « fin de dictée », « arrête la dictée », « stop dictée »…
+fn ends_dictation(text: &str) -> bool {
+    let n = crate::tools::normalize(text);
+    (n.contains("dictee") || n.contains("dicte")) && ["fin", "arrete", "stop", "termine", "finila", "cestfini"].iter().any(|w| n.contains(w))
+        && n.len() < 40
+}
+
+/// Phrase dictée -> texte tapé (« à la ligne » devient un retour à la ligne).
+fn dictated_text(text: &str) -> String {
+    let mut t = text.trim().to_string();
+    for (from, to) in [("À la ligne.", "\n"), ("à la ligne.", "\n"), ("À la ligne,", "\n"), ("à la ligne,", "\n"),
+                       ("À la ligne", "\n"), ("à la ligne", "\n"), ("Nouvelle ligne.", "\n"), ("nouvelle ligne.", "\n"),
+                       ("Nouvelle ligne", "\n"), ("nouvelle ligne", "\n"), ("Nouveau paragraphe.", "\n\n"),
+                       ("nouveau paragraphe.", "\n\n"), ("Nouveau paragraphe", "\n\n"), ("nouveau paragraphe", "\n\n")] {
+        t = t.replace(from, to);
+    }
+    let t = t.replace("\n ", "\n").replace(" \n", "\n");
+    if t.ends_with('\n') { t } else { format!("{t} ") }
+}
+
+fn dictate(segment: Vec<f32>, key: String) {
+    BUSY.store(true, Ordering::SeqCst);
+    status::set("thinking", "Dictée…");
+    std::thread::spawn(move || {
+        match transcribe_groq(&key, &segment).map(|t| t.trim().to_string()) {
+            Err(e) => status::push("error", &format!("Transcription impossible : {e}"), None, false),
+            Ok(t) if ends_dictation(&t) || is_stop(&t) => {
+                BUSY.store(false, Ordering::SeqCst);
+                stop_dictation("Dictée terminée");
+                return;
+            }
+            Ok(t) if is_noise(&t) || t.is_empty() => println!("[Dictée] bruit ignoré : {t:?}"),
+            Ok(t) => {
+                *DICTATION_LAST.lock().unwrap() = Some(Instant::now());
+                let class = std::process::Command::new("kdotool").args(["getactivewindow", "getwindowclassname"])
+                    .output().map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase()).unwrap_or_default();
+                if class.contains("synaptic") {
+                    status::push("info", "Dictée : clique d'abord dans la fenêtre où écrire", None, false);
+                } else {
+                    let typed = dictated_text(&t);
+                    println!("[Dictée] {typed:?}");
+                    if let Err(e) = crate::input::type_text(&typed, class.contains("konsole")) {
+                        status::push("error", &format!("Dictée : {e}"), None, false);
+                    } else {
+                        status::push("user", &format!("✎ {}", t), None, true);
+                    }
+                }
+            }
+        }
+        BUSY.store(false, Ordering::SeqCst);
+        idle_status();
+    });
+}
+
 fn idle_status() {
     if MUTED.load(Ordering::Relaxed) {
         status::set("muted", "Micro coupé");
+    } else if DICTATION.load(Ordering::Relaxed) {
+        status::set("listening", "Dictée : parle, dis « fin de dictée » pour arrêter");
     } else if LISTEN_NOW.load(Ordering::Relaxed) {
         status::set("listening", "Je t'écoute");
     } else {
@@ -121,8 +217,17 @@ fn hush() {
 
 /// La phrase a commencé pendant qu'il parlait (ou dans les 0,3 s après) : c'est presque toujours
 /// sa propre voix renvoyée par les haut-parleurs.
+/// Fin de la dernière fois qu'il a parlé (réponse, rappel…), pour reconnaître l'écho de sa voix.
+static LAST_SPOKE: Mutex<Option<Instant>> = Mutex::new(None);
+
+pub fn spoke_now() {
+    *LAST_SPOKE.lock().unwrap() = Some(Instant::now());
+}
+
 fn started_during_reply(segment_len: usize) -> bool {
-    let Some(end) = *LAST_REPLY.lock().unwrap() else { return false };
+    let reply = *LAST_REPLY.lock().unwrap();
+    let spoke = *LAST_SPOKE.lock().unwrap();
+    let Some(end) = reply.max(spoke) else { return false };
     let length = Duration::from_secs_f32(segment_len as f32 / 16000.0);
     Instant::now().checked_sub(length).map_or(false, |start| start < end + Duration::from_millis(300))
 }
@@ -222,6 +327,15 @@ fn on_phrase(segment: Vec<f32>) {
             println!("[Audio] écho de sa propre voix ignoré : {local:?}");
             return;
         }
+    }
+
+    // Dictée : chaque phrase est transcrite et tapée, sans attendre « Synaptic ».
+    if DICTATION.load(Ordering::Relaxed) {
+        match std::env::var("GROQ_API_KEY").ok().filter(|k| !k.trim().is_empty()) {
+            Some(key) => dictate(segment, key),
+            None => status::set("error", "Clé Groq manquante : ajoute-la dans les réglages"),
+        }
+        return;
     }
 
     let asked = LISTEN_NOW.load(Ordering::Relaxed);
@@ -470,5 +584,20 @@ mod tests {
         for t in ["Arrête la musique", "stoppe le minuteur", "mets pause", "ouvre Firefox"] {
             assert!(!is_stop(t), "ne devrait pas le faire taire : {t}");
         }
+    }
+}
+
+#[cfg(test)]
+mod dictation_tests {
+    #[test]
+    fn dictee() {
+        assert!(super::ends_dictation("Fin de dictée."));
+        assert!(super::ends_dictation("Arrête la dictée"));
+        assert!(super::ends_dictation("Stop dictée !"));
+        assert!(!super::ends_dictation("Je dicte une lettre à ma grand-mère qui habite loin d'ici depuis longtemps"));
+        assert!(!super::ends_dictation("Bonjour Paul"));
+        assert_eq!(super::dictated_text("Bonjour Paul, à la ligne."), "Bonjour Paul,\n");
+        assert_eq!(super::dictated_text("Merci beaucoup."), "Merci beaucoup. ");
+        assert_eq!(super::dictated_text("Première idée. Nouveau paragraphe. Deuxième idée."), "Première idée.\n\nDeuxième idée. ");
     }
 }

@@ -46,6 +46,7 @@ pub fn speak(text: &str) {
     }
 
     SPEAKING.store(false, Ordering::Relaxed);
+    crate::audio::spoke_now();
     crate::status::set("idle", "");
 }
 
