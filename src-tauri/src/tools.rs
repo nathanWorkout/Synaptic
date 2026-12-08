@@ -632,7 +632,9 @@ fn lister_dossier(chemin: &str) -> Result<String, String> {
 
 fn ouvrir_dossier(chemin: &str) -> Result<String, String> {
     let p = resolve(chemin)?;
-    spawn_detached(Command::new("xdg-open").arg(&p))?;
+    if !(crate::visible::enabled() && crate::visible::ok("Dolphin", crate::visible::open_folder(&p))) {
+        spawn_detached(Command::new("xdg-open").arg(&p))?;
+    }
     set_current_dir(&p);
     Ok(format!("ouvert: {}", p.display()))
 }
@@ -652,11 +654,22 @@ fn ouvrir_terminal(chemin: &str, neovim: bool, fichier: &str) -> Result<String, 
         .find(|p| p.is_file());
     if let Some(file) = file {
         let dir = file.parent().map(Path::to_path_buf).unwrap_or_else(home);
+        if crate::visible::enabled() && crate::visible::ok("Konsole + nvim", crate::visible::terminal(&dir, Some(&crate::visible::nvim_command(Some(&file))))) {
+            set_current_dir(&dir);
+            return Ok(format!("{} ouvert dans neovim (tapé dans une nouvelle Konsole)", file.display()));
+        }
         spawn_detached(Command::new("konsole").arg("--workdir").arg(&dir).args(["-e", "nvim"]).arg(&file))?;
         set_current_dir(&dir);
         return Ok(format!("{} ouvert dans neovim (terminal)", file.display()));
     }
     let p = resolve(chemin)?;
+    if crate::visible::enabled() {
+        let then = neovim.then(|| crate::visible::nvim_command(None));
+        if crate::visible::ok("Konsole", crate::visible::terminal(&p, then.as_deref())) {
+            set_current_dir(&p);
+            return Ok(format!("terminal ouvert dans {} (commandes tapées){}", p.display(), if neovim { " avec neovim" } else { "" }));
+        }
+    }
     let mut cmd = Command::new("konsole");
     cmd.arg("--workdir").arg(&p);
     if neovim {
@@ -672,12 +685,24 @@ fn ouvrir_url(url: &str) -> Result<String, String> {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err("seules les adresses http(s) sont autorisées".into());
     }
+    // Mode visible : nouvel onglet, adresse (ou simples mots de recherche) tapée dans la barre.
+    let mut note = String::new();
+    if crate::visible::enabled() {
+        let text = crate::visible::search_words(url).unwrap_or_else(|| url.to_string());
+        let r = crate::visible::open_in_firefox(&text);
+        let err = r.as_ref().err().cloned();
+        if crate::visible::ok("barre d'adresse Firefox", r) {
+            return Ok(format!("tapé « {text} » dans la barre d'adresse de Firefox"));
+        }
+        note = format!(" (mode visible impossible : {})", err.unwrap_or_default());
+    }
     // Firefox pilotable : nouvel onglet suivi par Synaptic (pour pouvoir lire/cliquer ensuite).
     if let Ok(msg) = crate::browser::open_in_new_tab(url) {
+        let msg = msg + &note;
         return Ok(msg);
     }
     spawn_detached(Command::new("xdg-open").arg(url))?;
-    Ok(format!("ouvert: {url}"))
+    Ok(format!("ouvert: {url}{note}"))
 }
 
 /// Cherche un fichier .desktop dont le nom ressemble à `nom` et le lance avec gtk-launch.
@@ -720,7 +745,10 @@ fn lancer_app(nom: &str) -> Result<String, String> {
         }
     }
     let (_, id, display) = best.ok_or_else(|| format!("aucune application '{nom}' trouvée"))?;
-    spawn_detached(Command::new("gtk-launch").arg(&id))?;
+    // Mode visible : lancée depuis KRunner, son nom tapé à l'écran.
+    if !(crate::visible::enabled() && crate::visible::ok("KRunner", crate::visible::launch_app(&display))) {
+        spawn_detached(Command::new("gtk-launch").arg(&id))?;
+    }
     // On attend que la fenêtre apparaisse et on la met au premier plan, pour pouvoir taper dedans ensuite.
     let short_id = id.rsplit('.').next().unwrap_or(&id).to_string();
     match crate::windows::wait_and_activate(&[&display, &short_id, nom], 10) {

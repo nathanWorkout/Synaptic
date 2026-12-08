@@ -42,6 +42,8 @@ pub struct Settings {
     pub local_wake_word: bool,
     /// Secondes pendant lesquelles on peut enchaîner sans redire « Synaptic ».
     pub follow_up_seconds: u64,
+    /// Mode visible : il utilise la souris et le clavier comme un humain (plus lent, plus joli).
+    pub visible_mode: bool,
     pub permissions: Permissions,
 }
 
@@ -55,6 +57,7 @@ impl Default for Settings {
             gemini_model: "gemini-flash-lite-latest".into(),
             local_wake_word: true,
             follow_up_seconds: 20,
+            visible_mode: false,
             permissions: Permissions::default(),
         }
     }

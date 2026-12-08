@@ -13,6 +13,7 @@ pub mod routines;
 pub mod settings;
 pub mod status;
 pub mod sysinfo;
+pub mod visible;
 pub mod system;
 pub mod tools;
 pub mod tts;

@@ -10,7 +10,7 @@ use std::net::TcpStream;
 use std::time::Duration;
 use tungstenite::{stream::MaybeTlsStream, Message, WebSocket};
 
-const PORT: u16 = 9222;
+pub const PORT: u16 = 9222;
 
 /// Dernier onglet utilisé par Synaptic : prioritaire tant qu'il est encore visible
 /// (l'utilisateur n'a pas changé d'onglet entre-temps).
@@ -217,11 +217,36 @@ fn label_of(b: &mut Bidi, tab: &str, n: u64) -> String {
     b.eval_string(tab, &LABEL_JS.replace('N', &n.saturating_sub(1).to_string())).unwrap_or_default()
 }
 
+/// Mode visible : clic avec la vraie souris, qui glisse jusqu'à l'élément.
+fn screen_click(b: &mut Bidi, tab: &str, n: u64) -> Result<(), String> {
+    let geo = b.eval_string(tab, &format!(
+        "(() => {{ const el = window.__synaptic[{}]; const r = el.getBoundingClientRect(); \
+           if (!window.__synMouseOn) {{ window.__synMouseOn = 1; addEventListener('mousemove', e => window.__synMouse = e.clientX + ',' + e.clientY, true); }} \
+           return [r.left + Math.min(r.width / 2, 40), r.top + r.height / 2, innerWidth, innerHeight, outerWidth, outerHeight].join(','); }})()",
+        n - 1
+    ))?;
+    let v: Vec<f64> = geo.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    if v.len() != 6 {
+        return Err("position de l'élément inconnue".into());
+    }
+    let mut read_mouse = || -> Option<(f64, f64)> {
+        let s = b.eval_string(tab, "window.__synMouse || ''").ok()?;
+        let (x, y) = s.split_once(',')?;
+        Some((x.parse().ok()?, y.parse().ok()?))
+    };
+    crate::visible::click_in_page((v[0], v[1]), (v[2], v[3]), (v[4], v[5]), &mut read_mouse)
+}
+
 pub fn click(n: u64) -> Result<String, String> {
     with_tab(|b, tab| {
         crate::guard::check(&label_of(b, tab, n))?;
         let node = element(b, tab, n)?;
         std::thread::sleep(Duration::from_millis(250));
+        if crate::visible::enabled() && crate::visible::ok("clic souris", screen_click(b, tab, n)) {
+            std::thread::sleep(Duration::from_millis(900));
+            let after = b.eval_string(tab, "document.title + ' — ' + location.href").unwrap_or_default();
+            return Ok(format!("cliqué (souris) sur l'élément {n}. Page maintenant : {after}"));
+        }
         if real_click(b, tab, &node).is_err() {
             // Repli : clic JavaScript.
             b.eval(tab, &format!("window.__synaptic[{}].click()", n - 1))?;
@@ -245,6 +270,14 @@ pub fn fill(n: u64, text: &str, submit: bool) -> Result<String, String> {
         }
         let node = element(b, tab, n)?;
         std::thread::sleep(Duration::from_millis(200));
+        if crate::visible::enabled() && crate::visible::ok("clic souris", screen_click(b, tab, n)) {
+            std::thread::sleep(Duration::from_millis(250));
+            if crate::visible::ok("frappe clavier", crate::visible::type_in_firefox(text, submit)) {
+                std::thread::sleep(Duration::from_millis(if submit { 1200 } else { 200 }));
+                let after = b.eval_string(tab, "document.title + ' — ' + location.href").unwrap_or_default();
+                return Ok(format!("champ {n} rempli au clavier{}. Page : {after}", if submit { " et validé" } else { "" }));
+            }
+        }
         real_click(b, tab, &node).ok();
         // Vide le champ (Ctrl+A puis Suppr), puis tape le texte caractère par caractère.
         let mut keys = vec![

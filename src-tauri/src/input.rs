@@ -8,13 +8,13 @@ use std::process::{Command, Stdio};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-fn socket_path() -> String {
+pub fn socket_path() -> String {
     let dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
     format!("{dir}/synaptic-ydotool.sock")
 }
 
 /// Lance ydotoold une seule fois (au premier usage).
-fn ensure_daemon() -> Result<(), String> {
+pub fn ensure_daemon() -> Result<(), String> {
     static STARTED: OnceLock<Result<(), String>> = OnceLock::new();
     STARTED
         .get_or_init(|| {
