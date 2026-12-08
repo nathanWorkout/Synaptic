@@ -305,6 +305,7 @@ pub fn record_and_transcribe(running: Arc<AtomicBool>) {
 }
 
 fn listen(running: &Arc<AtomicBool>) -> Result<(), String> {
+    let mic_env = crate::echo::mic_env(); // micro sans écho si l'option est active
     let host = cpal::default_host();
     let device = host.default_input_device().ok_or("Aucun micro détecté")?;
     let config = device.default_input_config().map_err(|e| format!("Micro inutilisable : {e}"))?;
@@ -328,6 +329,7 @@ fn listen(running: &Arc<AtomicBool>) -> Result<(), String> {
     }
     .map_err(|e| format!("Impossible d'ouvrir le micro : {e}"))?;
     stream.play().map_err(|e| format!("Impossible de démarrer le micro : {e}"))?;
+    drop(mic_env);
     println!("[Audio] micro: {:?} ({sample_rate} Hz, {channels} canaux)", device.name().ok());
     if status::current()["state"] == "error" {
         idle_status();
@@ -367,7 +369,15 @@ fn listen(running: &Arc<AtomicBool>) -> Result<(), String> {
         while vad_buffer.len() >= frame_size {
             let chunk: Vec<f32> = vad_buffer.drain(..frame_size).collect();
             let pcm: Vec<i16> = chunk.iter().map(|&s| (s.clamp(-1.0, 1.0) * 32767.0) as i16).collect();
-            if vad.is_voice_segment(&pcm).unwrap_or(false) {
+            // Annulation d'écho active ET il parle : le reste de sa propre voix (faible) n'est pas de la
+            // parole, et les phrases sont coupées plus vite pour attraper « tais-toi » tout seul.
+            // Le reste du temps (et sans annulation d'écho), rien ne change.
+            let ec_talk = crate::echo::active() && tts::SPEAKING.load(Ordering::Relaxed);
+            let loud_enough = !ec_talk || {
+                let e = chunk.iter().map(|s| s * s).sum::<f32>() / chunk.len().max(1) as f32;
+                e > 6.3e-5 // -42 dB
+            };
+            if loud_enough && vad.is_voice_segment(&pcm).unwrap_or(false) {
                 if speech.is_empty() && LISTEN_NOW.load(Ordering::Relaxed) && !BUSY.load(Ordering::Relaxed) {
                     status::set("hearing", "");
                 }
@@ -376,10 +386,10 @@ fn listen(running: &Arc<AtomicBool>) -> Result<(), String> {
             } else if !speech.is_empty() {
                 speech.extend_from_slice(&chunk);
                 silence_frames += 1;
-                if silence_frames >= 25 {
+                if silence_frames >= if ec_talk { 10 } else { 25 } {
                     let segment = std::mem::take(&mut speech);
                     silence_frames = 0;
-                    if segment.len() as f32 / 16000.0 >= MIN_PHRASE_SECONDS {
+                    if segment.len() as f32 / 16000.0 >= if ec_talk { 0.5 } else { MIN_PHRASE_SECONDS } {
                         on_phrase(segment);
                     } else if status::current()["state"] == "hearing" {
                         idle_status();

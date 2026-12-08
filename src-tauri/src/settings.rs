@@ -49,6 +49,8 @@ pub struct Settings {
     pub visible_mode: bool,
     /// Petit son quand il entend « Synaptic ».
     pub wake_sound: bool,
+    /// Annulation d'écho PipeWire (prise en compte au redémarrage).
+    pub echo_cancel: bool,
     pub permissions: Permissions,
 }
 
@@ -64,6 +66,7 @@ impl Default for Settings {
             follow_up_seconds: 20,
             visible_mode: false,
             wake_sound: true,
+            echo_cancel: false,
             permissions: Permissions::default(),
         }
     }

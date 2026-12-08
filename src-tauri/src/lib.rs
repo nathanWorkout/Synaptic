@@ -2,6 +2,7 @@ pub mod audio;
 pub mod browser;
 pub mod chime;
 pub mod deezer;
+pub mod echo;
 pub mod desktop;
 pub mod files;
 pub mod konsole;
@@ -195,6 +196,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
             }
             "quit" => {
                 tts::stop();
+                echo::shutdown();
                 app.exit(0);
             }
             _ => {}
@@ -273,6 +275,7 @@ pub fn run() {
                         tauri_plugin_log::Builder::default().level(log::LevelFilter::Info).build(),
                     )?;
                 }
+                echo::setup(); // avant d'ouvrir le micro
                 status::init(app.handle().clone());
                 #[cfg(target_os = "linux")]
                 enable_webview_microphone(app);
@@ -327,4 +330,5 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+    echo::shutdown();
 }

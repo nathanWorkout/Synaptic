@@ -133,7 +133,9 @@ fn speak_openai(text: &str, voice: &str) -> Result<(), String> {
         return Ok(());
     }
     let mut child = Command::new("pw-cat")
-        .args(["--playback", "--raw", "--format", "s16", "--rate", "24000", "--channels", "1", "-"])
+        .args(["--playback", "--raw", "--format", "s16", "--rate", "24000", "--channels", "1"])
+        .args(crate::echo::player_target())
+        .arg("-")
         .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null())
         .spawn()
         .map_err(|e| format!("pw-cat : {e}"))?;
