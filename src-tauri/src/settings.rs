@@ -19,6 +19,8 @@ pub struct Permissions {
     pub recherche_web: bool,
     pub firefox: bool,
     pub bureau: bool,
+    pub ecran: bool,
+    pub terminal: bool,
 }
 
 impl Default for Permissions {
@@ -26,6 +28,7 @@ impl Default for Permissions {
         Permissions {
             fichiers: true, applications: true, installation: true, clavier_souris: true,
             fenetres: true, recherche_web: true, firefox: true, bureau: true,
+            ecran: true, terminal: true,
         }
     }
 }

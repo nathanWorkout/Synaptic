@@ -18,6 +18,8 @@ const PERMS = [
     ['recherche_web', 'Recherche sur internet', 'Mode ChatGPT, environ 1 centime par recherche'],
     ['firefox', 'Pilotage de Firefox', 'Lire les pages, cliquer, remplir des champs'],
     ['bureau', 'Applications du bureau', 'Boutons, menus et zones de texte des applis KDE/GTK'],
+    ['ecran', "Voir l'écran", "Capture d'écran envoyée à l'IA, seulement quand tu le demandes"],
+    ['terminal', 'Terminal Konsole', 'Lire les dernières lignes pour expliquer une erreur, gérer les onglets'],
 ];
 const WHO = { user: 'Toi', assistant: 'Synaptic', action: 'Action', error: 'Erreur', info: 'Info' };
 

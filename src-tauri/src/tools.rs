@@ -18,7 +18,7 @@ pub fn current_dir() -> PathBuf {
     CURRENT_DIR.lock().unwrap().clone().unwrap_or_else(home)
 }
 
-fn set_current_dir(p: &Path) {
+pub(crate) fn set_current_dir(p: &Path) {
     *CURRENT_DIR.lock().unwrap() = Some(p.to_path_buf());
 }
 
@@ -52,6 +52,47 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
                 "type": "object",
                 "properties": {
                     "action": { "type": "string", "enum": ["pause", "lecture", "basculer", "suivant", "precedent", "quoi"] }
+                },
+                "required": ["action"]
+            }),
+        ),
+        (
+            "regarder_ecran",
+            "Prend une capture d'écran et te décrit ce qu'on y voit (texte recopié mot pour mot). À utiliser \
+             quand l'utilisateur parle de ce qu'il a sous les yeux : « regarde mon écran », « c'est quoi \
+             ça », « cette erreur », « aide-moi avec ce que j'ai à l'écran ». zone : ecran (tout, par défaut) \
+             ou fenetre (seulement la fenêtre active). question : ce qu'il faut regarder.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "question": { "type": "string" },
+                    "zone": { "type": "string", "enum": ["ecran", "fenetre"] }
+                },
+                "required": ["question"]
+            }),
+        ),
+        (
+            "lire_terminal",
+            "Lit les dernières lignes affichées dans la Konsole (au premier plan, sinon la plus récente) : \
+             pour expliquer une erreur de compilation ou de commande, « explique l'erreur », « pourquoi ça \
+             plante ». onglet : nom d'un onglet précis (facultatif). lignes : combien (80 par défaut).",
+            json!({
+                "type": "object",
+                "properties": {
+                    "lignes": { "type": "integer" },
+                    "onglet": { "type": "string" }
+                }
+            }),
+        ),
+        (
+            "konsole_onglets",
+            "Onglets de la Konsole : lister, nouveau (dans dossier), aller (nom = titre ou numéro), suivant, precedent.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["lister", "nouveau", "aller", "suivant", "precedent"] },
+                    "dossier": { "type": "string" },
+                    "nom": { "type": "string" }
                 },
                 "required": ["action"]
             }),
@@ -397,6 +438,8 @@ fn allowed(name: &str) -> bool {
         "taper_texte" | "touches" | "clic_souris" | "defiler" | "attendre" => p.clavier_souris,
         "lister_fenetres" | "fenetre" => p.fenetres,
         "recherche_web" => p.recherche_web,
+        "regarder_ecran" => p.ecran,
+        "lire_terminal" | "konsole_onglets" => p.terminal,
         n if n.starts_with("page_") => p.firefox,
         n if n.starts_with("app_") => p.bureau,
         _ => false,
@@ -416,6 +459,9 @@ fn describe(name: &str, args: &Value) -> String {
     match name {
         "infos_systeme" => "Regarde les infos du PC".into(),
         "memoriser" => format!("Retient « {} »", short(s("fait"))),
+        "regarder_ecran" => if s("zone") == "fenetre" { "Regarde la fenêtre active".into() } else { "Regarde l'écran".into() },
+        "lire_terminal" => "Lit le terminal".into(),
+        "konsole_onglets" => format!("Onglets Konsole : {}", s("action")),
         "oublier" => format!("Oublie « {} »", s("sujet")),
         "chercher_fichier" => {
             let what = [s("mots"), s("contenu"), s("extension").trim_start_matches('.').to_string()]
@@ -480,6 +526,9 @@ fn execute_inner(name: &str, args: &Value) -> String {
     let result = match name {
         "infos_systeme" => Ok(crate::sysinfo::report()),
         "memoriser" => crate::memory::add(&s("fait")),
+        "regarder_ecran" => crate::screen::look(&s("question"), &s("zone")),
+        "lire_terminal" => crate::konsole::read(args.get("lignes").and_then(|v| v.as_u64()).unwrap_or(80) as usize, &s("onglet")),
+        "konsole_onglets" => crate::konsole::tabs(&s("action"), &s("dossier"), &s("nom")),
         "oublier" => crate::memory::forget(&s("sujet")),
         "chercher_fichier" => crate::files::search(&s("mots"), &s("type"), &s("dossier"), &s("extension"), &s("contenu")),
         "volume" => crate::media::volume(&s("action"), args.get("valeur").and_then(|v| v.as_i64())),
@@ -545,7 +594,7 @@ pub fn normalize(s: &str) -> String {
         .collect()
 }
 
-fn resolve(chemin: &str) -> Result<PathBuf, String> {
+pub(crate) fn resolve(chemin: &str) -> Result<PathBuf, String> {
     let chemin = chemin.trim();
     let p = if chemin.is_empty() || chemin == "~" {
         home()

@@ -81,7 +81,7 @@ pub fn forget_index(i: usize) -> Result<Vec<String>, String> {
 }
 
 /// Mot de passe, clé d'API, code… : jamais stocké.
-fn looks_secret(fact: &str) -> bool {
+pub(crate) fn looks_secret(fact: &str) -> bool {
     let n = crate::tools::normalize(fact);
     let words = ["motdepasse", "password", "mdp", "codepin", "codesecret", "cleapi", "apikey", "token", "codecb", "cartebancaire"];
     words.iter().any(|w| n.contains(w))
