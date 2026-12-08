@@ -72,6 +72,15 @@ fn key(combo: &str) -> Result<(), String> {
     crate::input::press_combo(combo).map(|_| ())
 }
 
+/// Dictée : tape le texte lettre par lettre dans la fenêtre active (vraies frappes /dev/uinput).
+/// S'arrête si l'utilisateur change de fenêtre pendant la frappe.
+/// Les retours à la ligne sont collés (une vraie touche Entrée enverrait le message dans un chat).
+pub fn type_here(text: &str, terminal: bool) -> Result<(), String> {
+    let id = kdotool(&["getactivewindow"]).ok_or("fenêtre active inconnue")?;
+    let same = move || kdotool(&["getactivewindow"]).as_deref() == Some(id.as_str());
+    type_slowly(text, terminal, &same)
+}
+
 /// Écrit le texte lettre par lettre, avec de vraies frappes clavier (ydotool -> /dev/uinput).
 /// La disposition Linux est en QWERTY (US) : les lettres sans accent sont tapées directement ;
 /// les caractères absents de cette disposition (é, à, ç…) sont collés un par un.

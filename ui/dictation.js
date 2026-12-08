@@ -39,6 +39,7 @@ listen('dictation', (e) => {
 listen('dictation-typing', (e) => {
     box.hidden = false;
     box.classList.add('typing');
-    until = performance.now() + Math.min(4000, 400 + e.payload * 35);
+    // Même rythme que la vraie frappe (35 ms par lettre, 12 ms pour les longues phrases).
+    until = performance.now() + Math.min(8000, 200 + e.payload * (e.payload > 60 ? 22 : 45));
     if (!timer) timer = setInterval(tick, 70);
 });

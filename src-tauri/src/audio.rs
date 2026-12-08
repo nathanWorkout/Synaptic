@@ -121,7 +121,7 @@ fn dictate(segment: Vec<f32>, key: String) {
                     let typed = dictated_text(&t);
                     println!("[Dictée] {typed:?}");
                     status::emit("dictation-typing", typed.chars().count());
-                    if let Err(e) = crate::input::type_text(&typed, class.contains("konsole")) {
+                    if let Err(e) = crate::visible::type_here(&typed, class.contains("konsole")) {
                         status::push("error", &format!("Dictée : {e}"), None, false);
                     } else {
                         status::push("user", &format!("✎ {}", t), None, true);
