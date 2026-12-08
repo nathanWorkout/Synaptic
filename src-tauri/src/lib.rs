@@ -8,6 +8,7 @@ pub mod input;
 pub mod llm;
 pub mod local;
 pub mod media;
+pub mod memory;
 pub mod routines;
 pub mod settings;
 pub mod status;
@@ -45,6 +46,7 @@ fn get_state() -> serde_json::Value {
         "muted": audio::MUTED.load(Ordering::Relaxed),
         "version": env!("CARGO_PKG_VERSION"),
         "routines": routines::all(),
+        "memory": memory::all(),
     })
 }
 
@@ -61,6 +63,11 @@ fn save_settings(new: settings::Settings) -> Result<settings::Settings, String> 
 fn set_key(name: String, value: String) -> Result<serde_json::Value, String> {
     settings::set_key(&name, &value)?;
     Ok(serde_json::json!({ "keys": settings::keys_status(), "settings": settings::get() }))
+}
+
+#[tauri::command]
+fn forget_memory(index: usize) -> Result<Vec<String>, String> {
+    memory::forget_index(index)
 }
 
 #[tauri::command]
@@ -252,7 +259,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_state, save_settings, set_key, set_muted, listen_now, stop_speaking, submit_text,
             preview_voice, new_conversation, set_autostart, download_wake_model, open_external,
-            check_update, install_update, save_routines
+            check_update, install_update, save_routines, forget_memory
         ])
         .setup({
             let running = running.clone();

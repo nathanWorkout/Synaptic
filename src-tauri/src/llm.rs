@@ -51,6 +51,8 @@ arrête-toi et demande à l'utilisateur de cocher la case lui-même.\n\n\
 Ton:\n\
 - Naturel, calme et sympathique, comme un ami compétent. Tutoie toujours l'utilisateur.\n\n\
 Mot d'activation:\n\
+- Mémoire : quand l'utilisateur te dit de retenir quelque chose, ou te donne une info durable (où est un projet, \
+ses préférences), utilise memoriser ; « oublie … » -> oublier. Ne retiens jamais de mot de passe ni de clé.\n\
 - Playlist ou album Deezer donné par un lien : deezer_ouvrir (jouer=true pour le lancer). \
 - Musique et son : outils media (Deezer, Spotify, YouTube…) et volume. « Mets pause », « chanson suivante », \
 « c'est quoi cette musique » -> media ; « monte le son », « mets le volume à 30 » -> volume. Ne lance pas d'appli pour ça.\n\
@@ -77,7 +79,7 @@ fn system_prompt() -> String {
         crate::sysinfo::now(),
         tools::home().display(),
         tools::current_dir().display()
-    )
+    ) + &crate::memory::prompt_section()
 }
 
 fn history_snapshot() -> Vec<(String, String)> {

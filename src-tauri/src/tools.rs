@@ -57,6 +57,29 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
             }),
         ),
         (
+            "memoriser",
+            "Retient durablement un fait court sur l'utilisateur ou ses préférences (ex: « Nathan-OS est dans \
+             ~/Dev/Nathan-OS », « préfère des réponses très courtes »). À utiliser quand l'utilisateur dit de \
+             retenir quelque chose, ou quand tu découvres une info utile et durable (chemin de projet trouvé, \
+             préférence exprimée). UN SEUL fait par appel : s'il y en a plusieurs, appelle memoriser plusieurs \
+             fois (pour pouvoir en oublier un sans perdre les autres). Jamais de mot de passe, clé ou info sensible.",
+            json!({
+                "type": "object",
+                "properties": { "fait": { "type": "string" } },
+                "required": ["fait"]
+            }),
+        ),
+        (
+            "oublier",
+            "Oublie ce que tu avais retenu sur un sujet : sujet = quelques mots tirés du souvenir à effacer \
+             (tous les souvenirs qui les contiennent sont effacés, donc sois précis).",
+            json!({
+                "type": "object",
+                "properties": { "sujet": { "type": "string" } },
+                "required": ["sujet"]
+            }),
+        ),
+        (
             "deezer_ouvrir",
             "Ouvre une playlist, un album, un artiste ou un titre dans l'appli Deezer à partir de son lien \
              (https://www.deezer.com/…/playlist/123 ou lien de partage link.deezer.com). jouer=true pour le lancer.",
@@ -367,7 +390,7 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
 fn allowed(name: &str) -> bool {
     let p = crate::settings::get().permissions;
     match name {
-        "infos_systeme" => true, // lecture seule, rien de sensible
+        "infos_systeme" | "memoriser" | "oublier" => true, // rien de sensible (secrets refusés)
         "chercher_fichier" | "trouver_dossier" | "lister_dossier" | "ouvrir_dossier" | "ouvrir_terminal" | "ouvrir_fichier" => p.fichiers,
         "lancer_app" | "ouvrir_url" | "volume" | "media" | "deezer_ouvrir" => p.applications,
         "chercher_paquet" | "installer_paquet" => p.installation,
@@ -392,6 +415,8 @@ fn describe(name: &str, args: &Value) -> String {
     let short = |t: String| if t.chars().count() > 60 { format!("{}…", t.chars().take(60).collect::<String>()) } else { t };
     match name {
         "infos_systeme" => "Regarde les infos du PC".into(),
+        "memoriser" => format!("Retient « {} »", short(s("fait"))),
+        "oublier" => format!("Oublie « {} »", s("sujet")),
         "chercher_fichier" => {
             let what = [s("mots"), s("contenu"), s("extension").trim_start_matches('.').to_string()]
                 .into_iter().find(|v| !v.is_empty()).unwrap_or_default();
@@ -454,6 +479,8 @@ fn execute_inner(name: &str, args: &Value) -> String {
     let b = |k: &str| args.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
     let result = match name {
         "infos_systeme" => Ok(crate::sysinfo::report()),
+        "memoriser" => crate::memory::add(&s("fait")),
+        "oublier" => crate::memory::forget(&s("sujet")),
         "chercher_fichier" => crate::files::search(&s("mots"), &s("type"), &s("dossier"), &s("extension"), &s("contenu")),
         "volume" => crate::media::volume(&s("action"), args.get("valeur").and_then(|v| v.as_i64())),
         "media" => crate::media::media(&s("action")),

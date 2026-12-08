@@ -75,7 +75,24 @@ function render() {
     renderCost();
     renderHistory();
     renderRoutines();
+    renderMemory();
     renderCorner();
+}
+
+function renderMemory() {
+    const list = $('memory');
+    list.replaceChildren();
+    (S.memory || []).forEach((fact, i) => {
+        const li = document.createElement('li');
+        li.innerHTML = '<span></span><button class="btn" type="button">Oublier</button>';
+        li.querySelector('span').textContent = fact;
+        li.querySelector('button').addEventListener('click', async () => {
+            try { S.memory = await invoke('forget_memory', { index: i }); renderMemory(); note('Oublié'); }
+            catch (err) { note('⚠ ' + err); }
+        });
+        list.appendChild(li);
+    });
+    $('memory-empty').hidden = (S.memory || []).length > 0;
 }
 
 // ---------- routines ----------
@@ -330,6 +347,7 @@ document.addEventListener('keydown', e => {
 
 // ---------------------------------------------------------------- événements du backend
 listen('entry', e => { if (!S) return; S.history.push(e.payload); if (!$('settings').hidden) renderHistory(); });
+listen('memory', e => { if (!S) return; S.memory = e.payload; renderMemory(); });
 listen('usage', e => { if (!S) return; S.usage = e.payload; renderCost(); });
 listen('wake_model', e => { if (!S) return; S.wake_model = e.payload.state; renderWake(e.payload); });
 listen('muted', e => { if (!S) return; S.muted = e.payload; $('s-muted').checked = e.payload; renderCorner(); });
