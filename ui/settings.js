@@ -63,6 +63,7 @@ function render() {
     $('s-muted').checked = S.muted;
     $('s-local-wake').checked = s.local_wake_word;
     $('s-visible').checked = s.visible_mode;
+    $('s-wake-sound').checked = s.wake_sound;
     $('s-follow').value = s.follow_up_seconds;
     $('s-follow-out').textContent = s.follow_up_seconds ? `pendant ${s.follow_up_seconds} s après une réponse` : 'désactivé';
     $('s-openai-model').value = s.openai_model;
@@ -275,6 +276,7 @@ async function setMuted(m) {
 
 $('s-local-wake').addEventListener('change', e => save({ local_wake_word: e.target.checked }));
 $('s-visible').addEventListener('change', e => save({ visible_mode: e.target.checked }));
+$('s-wake-sound').addEventListener('change', e => save({ wake_sound: e.target.checked }));
 $('s-follow').addEventListener('input', e => {
     const v = +e.target.value;
     $('s-follow-out').textContent = v ? `pendant ${v} s après une réponse` : 'désactivé';

@@ -74,7 +74,12 @@ fn play(mut cmd: Command) -> Result<(), String> {
     let child = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
         .spawn().map_err(|e| e.to_string())?;
     *PLAYER.lock().unwrap() = Some(child);
-    // Attente de fin (sans garder le verrou, pour que stop() puisse tuer le processus).
+    wait_player();
+    Ok(())
+}
+
+/// Attend la fin du lecteur en cours (sans garder le verrou, pour que stop() puisse le tuer).
+fn wait_player() {
     loop {
         let finished = match PLAYER.lock().unwrap().as_mut() {
             Some(c) => c.try_wait().map(|s| s.is_some()).unwrap_or(true),
@@ -85,8 +90,9 @@ fn play(mut cmd: Command) -> Result<(), String> {
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    PLAYER.lock().unwrap().take();
-    Ok(())
+    if let Some(mut c) = PLAYER.lock().unwrap().take() {
+        c.wait().ok();
+    }
 }
 
 fn speak_system(text: &str) {
@@ -97,16 +103,23 @@ fn speak_system(text: &str) {
     }
 }
 
+/// Voix OpenAI en streaming : le son (PCM 24 kHz mono) est joué au fur et à mesure qu'il arrive,
+/// au lieu d'attendre le fichier complet (environ 1 s de gagnée, plus sur les longues réponses).
 fn speak_openai(text: &str, voice: &str) -> Result<(), String> {
+    use std::io::{Read, Write};
+    let started = std::time::Instant::now();
     let key = std::env::var("OPENAI_API_KEY").map_err(|_| "OPENAI_API_KEY manquante".to_string())?;
     let body = serde_json::json!({
         "model": "gpt-4o-mini-tts",
         "voice": voice,
         "input": text,
         "instructions": "Parle en français, d'un ton naturel, calme et chaleureux.",
-        "response_format": "wav"
+        "response_format": "pcm"
     });
-    let response = reqwest::blocking::Client::new()
+    let mut response = reqwest::blocking::Client::builder()
+        .timeout(None)
+        .build()
+        .map_err(|e| e.to_string())?
         .post("https://api.openai.com/v1/audio/speech")
         .bearer_auth(key)
         .json(&body)
@@ -115,16 +128,42 @@ fn speak_openai(text: &str, voice: &str) -> Result<(), String> {
     if !response.status().is_success() {
         return Err(format!("{}: {}", response.status(), response.text().unwrap_or_default()));
     }
-    let audio = response.bytes().map_err(|e| e.to_string())?;
     crate::usage::tts(text.chars().count());
     if STOP.load(Ordering::Relaxed) {
         return Ok(());
     }
-    let path = std::env::temp_dir().join(format!("synaptic_tts_{}.wav", std::process::id()));
-    std::fs::write(&path, &audio).map_err(|e| e.to_string())?;
-    let mut cmd = Command::new("pw-play");
-    cmd.arg(&path);
-    let r = play(cmd);
-    std::fs::remove_file(&path).ok();
-    r
+    let mut child = Command::new("pw-cat")
+        .args(["--playback", "--raw", "--format", "s16", "--rate", "24000", "--channels", "1", "-"])
+        .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("pw-cat : {e}"))?;
+    let mut sink = child.stdin.take().ok_or("pw-cat : entrée indisponible")?;
+    *PLAYER.lock().unwrap() = Some(child);
+    // Le téléchargement alimente le lecteur pendant qu'il joue.
+    let mut buf = [0u8; 8192];
+    let mut first = true;
+    loop {
+        if STOP.load(Ordering::Relaxed) {
+            break;
+        }
+        match response.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                if first {
+                    first = false;
+                    println!("[TTS] premier son après {} ms", started.elapsed().as_millis());
+                }
+                if sink.write_all(&buf[..n]).is_err() {
+                    break; // lecteur arrêté (stop())
+                }
+            }
+            Err(e) => {
+                eprintln!("[TTS] flux interrompu : {e}");
+                break;
+            }
+        }
+    }
+    drop(sink); // fin du flux : le lecteur finit de jouer ce qu'il a reçu
+    wait_player();
+    Ok(())
 }

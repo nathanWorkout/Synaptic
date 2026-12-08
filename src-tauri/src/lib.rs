@@ -1,5 +1,6 @@
 pub mod audio;
 pub mod browser;
+pub mod chime;
 pub mod deezer;
 pub mod desktop;
 pub mod files;

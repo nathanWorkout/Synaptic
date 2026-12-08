@@ -62,6 +62,7 @@ pub fn listen_now() {
     MUTED.store(false, Ordering::Relaxed);
     LISTEN_NOW.store(true, Ordering::Relaxed);
     status::set("listening", "Je t'écoute");
+    crate::chime::play();
 }
 
 /// Commande tapée au clavier dans l'interface.
@@ -245,6 +246,7 @@ fn on_phrase(segment: Vec<f32>) {
             listen_now(); // « Synaptic ? » -> « Je t'écoute », la phrase suivante est la demande
             return;
         }
+        crate::chime::play(); // « Synaptic, … » d'une traite : il a entendu, la demande part
     }
 
     let Some(key) = std::env::var("GROQ_API_KEY").ok().filter(|k| !k.trim().is_empty()) else {

@@ -44,6 +44,8 @@ pub struct Settings {
     pub follow_up_seconds: u64,
     /// Mode visible : il utilise la souris et le clavier comme un humain (plus lent, plus joli).
     pub visible_mode: bool,
+    /// Petit son quand il entend « Synaptic ».
+    pub wake_sound: bool,
     pub permissions: Permissions,
 }
 
@@ -58,6 +60,7 @@ impl Default for Settings {
             local_wake_word: true,
             follow_up_seconds: 20,
             visible_mode: false,
+            wake_sound: true,
             permissions: Permissions::default(),
         }
     }
