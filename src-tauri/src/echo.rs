@@ -42,6 +42,9 @@ pub fn setup() {
     };
     let loaded = pactl(&[
         "load-module", "module-echo-cancel", "aec_method=webrtc",
+        // Seulement l'annulation d'écho : le réducteur de bruit et le gain automatique de WebRTC
+        // mangent le début des mots (« Synaptic » n'était plus reconnu).
+        "aec_args=\"webrtc.noise_suppression=false webrtc.gain_control=false webrtc.high_pass_filter=false\"",
         &format!("source_master={mic}"), &format!("sink_master={out}"),
         &format!("source_name={MIC}"), &format!("sink_name={OUT}"),
         "source_properties=device.description=Synaptic-micro-sans-echo",

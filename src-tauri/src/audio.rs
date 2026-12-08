@@ -100,9 +100,12 @@ fn dictate(segment: Vec<f32>, key: String) {
     BUSY.store(true, Ordering::SeqCst);
     status::set("thinking", "Dictée…");
     std::thread::spawn(move || {
-        match transcribe_groq(&key, &segment).map(|t| t.trim().to_string()) {
+        let heard = transcribe_groq(&key, &segment).map(|t| t.trim().to_string());
+        println!("[Dictée] entendu ({:.1} s) : {heard:?}", segment.len() as f32 / 16000.0);
+        match heard {
             Err(e) => status::push("error", &format!("Transcription impossible : {e}"), None, false),
             Ok(t) if ends_dictation(&t) || is_stop(&t) => {
+                println!("[Dictée] arrêt demandé : {t:?}");
                 BUSY.store(false, Ordering::SeqCst);
                 stop_dictation("Dictée terminée");
                 return;
@@ -224,6 +227,9 @@ fn hush() {
 
 /// La phrase a commencé pendant qu'il parlait (ou dans les 0,3 s après) : c'est presque toujours
 /// sa propre voix renvoyée par les haut-parleurs.
+/// Morceau court incompris, gardé 2 s pour être recollé au suivant.
+static PENDING: Mutex<Option<(Vec<f32>, Instant)>> = Mutex::new(None);
+
 /// Fin de la dernière fois qu'il a parlé (réponse, rappel…), pour reconnaître l'écho de sa voix.
 static LAST_SPOKE: Mutex<Option<Instant>> = Mutex::new(None);
 
@@ -357,10 +363,22 @@ fn on_phrase(segment: Vec<f32>) {
             return;
         }
     }
+    let mut segment = segment;
     if !direct && local_on {
+        // Un morceau court resté incompris juste avant (souvent « Synaptic » seul, coupé par la
+        // pause après la virgule) : on le recolle devant celui-ci.
+        let previous = PENDING.lock().unwrap().take().filter(|(_, t)| t.elapsed() < Duration::from_secs(2));
+        if let Some((mut joined, _)) = previous {
+            joined.extend(std::iter::repeat(0.0).take(3200)); // 0,2 s de silence entre les deux
+            joined.extend_from_slice(&segment);
+            segment = joined;
+        }
         let local = wake::transcribe(&segment).unwrap_or_default();
         println!("[Wake] local: {local:?}");
         if !wake::contains_wake_word(&local) {
+            if segment.len() < 16000 * 2 && (is_noise(&local) || crate::tools::normalize(&local).len() < 3) {
+                *PENDING.lock().unwrap() = Some((segment, Instant::now()));
+            }
             return; // rien n'est envoyé
         }
         if wake::only_wake_word(&local) {
@@ -460,6 +478,10 @@ fn listen(running: &Arc<AtomicBool>) -> Result<(), String> {
     let frame_size = 320usize;
     let mut vad_buffer: Vec<f32> = Vec::new();
     let mut speech: Vec<f32> = Vec::new();
+    // Les ~0,3 s juste avant le début détecté : sans elles, le « S » de « Synaptic » est perdu.
+    let mut preroll: std::collections::VecDeque<Vec<f32>> = std::collections::VecDeque::new();
+    const PREROLL_FRAMES: usize = 15; // 15 × 20 ms
+    let mut lead = 0usize; // échantillons ajoutés en tête (non comptés dans la durée minimale)
     let mut silence_frames = 0u32;
     let mut last_level = Instant::now();
     let mut level_peak = 0f32;
@@ -502,6 +524,12 @@ fn listen(running: &Arc<AtomicBool>) -> Result<(), String> {
                 if speech.is_empty() && LISTEN_NOW.load(Ordering::Relaxed) && !BUSY.load(Ordering::Relaxed) {
                     status::set("hearing", "");
                 }
+                if speech.is_empty() {
+                    lead = preroll.iter().map(|c| c.len()).sum();
+                    for c in preroll.drain(..) {
+                        speech.extend_from_slice(&c);
+                    }
+                }
                 speech.extend_from_slice(&chunk);
                 silence_frames = 0;
             } else if !speech.is_empty() {
@@ -510,11 +538,16 @@ fn listen(running: &Arc<AtomicBool>) -> Result<(), String> {
                 if silence_frames >= if ec_talk { 10 } else { 25 } {
                     let segment = std::mem::take(&mut speech);
                     silence_frames = 0;
-                    if segment.len() as f32 / 16000.0 >= if ec_talk { 0.5 } else { MIN_PHRASE_SECONDS } {
+                    if (segment.len() - lead.min(segment.len())) as f32 / 16000.0 >= if ec_talk { 0.5 } else { MIN_PHRASE_SECONDS } {
                         on_phrase(segment);
                     } else if status::current()["state"] == "hearing" {
                         idle_status();
                     }
+                }
+            } else {
+                preroll.push_back(chunk);
+                if preroll.len() > PREROLL_FRAMES {
+                    preroll.pop_front();
                 }
             }
         }
