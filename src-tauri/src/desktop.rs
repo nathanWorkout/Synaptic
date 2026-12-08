@@ -82,6 +82,10 @@ pub fn write(n: u64, text: &str, submit: bool) -> Result<String, String> {
 
 /// Ouvre (ou crée, s'il n'existe pas encore) un fichier dans une application.
 /// Le fichier n'est réellement créé que quand l'utilisateur enregistre.
+fn has_program(name: &str) -> bool {
+    Command::new("which").arg(name).output().map_or(false, |o| o.status.success())
+}
+
 pub fn open_file(chemin: &str, application: &str) -> Result<String, String> {
     let chemin = chemin.trim();
     let path = if let Some(rest) = chemin.strip_prefix("~/") {
@@ -101,10 +105,13 @@ pub fn open_file(chemin: &str, application: &str) -> Result<String, String> {
         return Err(format!("le fichier '{}' n'existe pas", path.display()));
     }
     // OnlyOffice est souvent installé en Flatpak (pas de commande directe).
+    let parent_str = parent.to_string_lossy().to_string();
     let onlyoffice_flatpak = application == "onlyoffice"
-        && Command::new("which").arg("onlyoffice-desktopeditors").output().map_or(true, |o| !o.status.success());
+        && !has_program("onlyoffice-desktopeditors");
     let (program, pre_args, label, window): (&str, Vec<&str>, &str, &str) = match application {
-        "kate" => ("kate", vec![], "Kate", "kate"),
+        "nvim" => ("konsole", vec!["--workdir", parent_str.as_str(), "-e", "nvim"], "Neovim (Konsole)", "nvim"),
+        "kate" if has_program("kate") => ("kate", vec![], "Kate", "kate"),
+        "kate" => ("kwrite", vec![], "KWrite (Kate n'est pas installé)", "kwrite"),
         "onlyoffice" if onlyoffice_flatpak => ("flatpak", vec!["run", "org.onlyoffice.desktopeditors"], "OnlyOffice", "onlyoffice"),
         "onlyoffice" => ("onlyoffice-desktopeditors", vec![], "OnlyOffice", "onlyoffice"),
         "libreoffice" => ("libreoffice", vec![], "LibreOffice", "libreoffice"),
@@ -113,7 +120,7 @@ pub fn open_file(chemin: &str, application: &str) -> Result<String, String> {
     };
     Command::new(program).args(&pre_args).arg(&path)
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
-        .spawn().map_err(|e| format!("{label}: {e}"))?;
+        .spawn().map_err(|e| format!("impossible de lancer {label} ({program} : {e})"))?;
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let stem = name.rsplit_once('.').map(|(b, _)| b.to_string()).unwrap_or_else(|| name.clone());
     let shown = crate::windows::wait_and_activate(&[&name, &stem, window], 15);

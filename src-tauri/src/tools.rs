@@ -58,17 +58,22 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
         ),
         (
             "chercher_fichier",
-            "Cherche un fichier par son NOM dans le dossier personnel (mots approchés : abréviations, fautes, \
-             mots collés). Donne PLUSIEURS variantes dans mots, en français ET en anglais, et des abréviations \
-             (ex: lettre de motivation -> 'lettre motivation letter motiv cover', CV -> 'cv curriculum resume'). \
-             Renvoie les meilleurs fichiers trouvés, du plus pertinent au moins pertinent.",
+            "Cherche des fichiers TOI-MÊME (ne demande jamais le nom exact à l'utilisateur). Par nom approché \
+             (mots : donne plusieurs variantes, en français ET en anglais, et des abréviations, ex. lettre de \
+             motivation -> 'lettre motivation letter motiv cover'), dans un dossier précis (dossier : nom approché \
+             comme 'nathan os' ou chemin), par extension (extension : 'c', 'py', 'docx'…), ou par texte CONTENU \
+             dans les fichiers (contenu : comme grep). Tous les champs sont facultatifs mais il en faut au moins un. \
+             Sans mots, liste les fichiers du dossier (et de l'extension).",
             json!({
                 "type": "object",
                 "properties": {
-                    "mots": { "type": "string", "description": "Mots et variantes séparés par des espaces" },
-                    "type": { "type": "string", "enum": ["document", "image", "video", "audio", "tout"] }
+                    "mots": { "type": "string", "description": "Mots du nom et variantes, séparés par des espaces" },
+                    "type": { "type": "string", "enum": ["document", "image", "video", "audio", "tout"] },
+                    "dossier": { "type": "string", "description": "Où chercher (vide = tout le dossier personnel)" },
+                    "extension": { "type": "string", "description": "Extension sans le point, ex: c" },
+                    "contenu": { "type": "string", "description": "Texte à trouver À L'INTÉRIEUR des fichiers" }
                 },
-                "required": ["mots", "type"]
+                "required": ["type"]
             }),
         ),
         (
@@ -172,12 +177,13 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
             "ouvrir_fichier",
             "Ouvre un fichier. Documents (docx, odt, pdf, xlsx, pptx…) : onlyoffice si l'utilisateur le demande \
              ou s'il parle de traitement de texte, sinon defaut (l'appli habituelle du fichier). Texte et code : \
-             kwrite (ou kate). Pour kwrite/kate, si le fichier n'existe pas il sera créé à l'enregistrement.",
+             kwrite (ou kate), ou nvim si l'utilisateur dit Neovim / nvim / « en console » (ouvert dans un \
+             terminal Konsole). Pour nvim/kwrite/kate, un fichier inexistant sera créé à l'enregistrement.",
             json!({
                 "type": "object",
                 "properties": {
                     "chemin": { "type": "string", "description": "Chemin du fichier (~/..., absolu, ou relatif au dossier courant)" },
-                    "application": { "type": "string", "enum": ["kwrite", "kate", "onlyoffice", "libreoffice", "defaut"] }
+                    "application": { "type": "string", "enum": ["nvim", "kwrite", "kate", "onlyoffice", "libreoffice", "defaut"] }
                 },
                 "required": ["chemin", "application"]
             }),
@@ -371,7 +377,11 @@ fn describe(name: &str, args: &Value) -> String {
     let short = |t: String| if t.chars().count() > 60 { format!("{}…", t.chars().take(60).collect::<String>()) } else { t };
     match name {
         "infos_systeme" => "Regarde les infos du PC".into(),
-        "chercher_fichier" => format!("Cherche le fichier « {} »", s("mots")),
+        "chercher_fichier" => {
+            let what = [s("mots"), s("contenu"), s("extension").trim_start_matches('.').to_string()]
+                .into_iter().find(|v| !v.is_empty()).unwrap_or_default();
+            if s("dossier").is_empty() { format!("Cherche « {what} »") } else { format!("Cherche « {what} » dans {}", s("dossier")) }
+        }
         "volume" => match s("action").as_str() {
             "regler" => format!("Volume à {} %", n("valeur")),
             "etat" => "Regarde le volume".into(),
@@ -428,7 +438,7 @@ fn execute_inner(name: &str, args: &Value) -> String {
     let b = |k: &str| args.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
     let result = match name {
         "infos_systeme" => Ok(crate::sysinfo::report()),
-        "chercher_fichier" => crate::files::search(&s("mots"), &s("type")),
+        "chercher_fichier" => crate::files::search(&s("mots"), &s("type"), &s("dossier"), &s("extension"), &s("contenu")),
         "volume" => crate::media::volume(&s("action"), args.get("valeur").and_then(|v| v.as_i64())),
         "media" => crate::media::media(&s("action")),
         "trouver_dossier" => trouver_dossier(&s("nom")),
@@ -516,7 +526,7 @@ fn spawn_detached(cmd: &mut Command) -> Result<(), String> {
 
 // ---------- outils ----------
 
-fn trouver_dossier(nom: &str) -> Result<String, String> {
+pub(crate) fn trouver_dossier(nom: &str) -> Result<String, String> {
     let target = normalize(nom);
     if target.is_empty() {
         return Err("nom vide".into());
