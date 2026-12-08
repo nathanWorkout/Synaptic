@@ -1,6 +1,7 @@
 pub mod audio;
 pub mod browser;
 pub mod desktop;
+pub mod files;
 pub mod guard;
 pub mod input;
 pub mod llm;

@@ -96,16 +96,27 @@ pub fn open_file(chemin: &str, application: &str) -> Result<String, String> {
         return Err(format!("le dossier '{}' n'existe pas", parent.display()));
     }
     let existed = path.exists();
-    let (program, label) = match application {
-        "kate" => ("kate", "Kate"),
-        "defaut" if existed => ("xdg-open", "l'application par défaut"),
-        _ => ("kwrite", "KWrite"),
+    let office = matches!(application, "onlyoffice" | "libreoffice" | "defaut");
+    if office && !existed {
+        return Err(format!("le fichier '{}' n'existe pas", path.display()));
+    }
+    // OnlyOffice est souvent installé en Flatpak (pas de commande directe).
+    let onlyoffice_flatpak = application == "onlyoffice"
+        && Command::new("which").arg("onlyoffice-desktopeditors").output().map_or(true, |o| !o.status.success());
+    let (program, pre_args, label, window): (&str, Vec<&str>, &str, &str) = match application {
+        "kate" => ("kate", vec![], "Kate", "kate"),
+        "onlyoffice" if onlyoffice_flatpak => ("flatpak", vec!["run", "org.onlyoffice.desktopeditors"], "OnlyOffice", "onlyoffice"),
+        "onlyoffice" => ("onlyoffice-desktopeditors", vec![], "OnlyOffice", "onlyoffice"),
+        "libreoffice" => ("libreoffice", vec![], "LibreOffice", "libreoffice"),
+        "defaut" => ("xdg-open", vec![], "l'application par défaut", ""),
+        _ => ("kwrite", vec![], "KWrite", "kwrite"),
     };
-    Command::new(program).arg(&path)
+    Command::new(program).args(&pre_args).arg(&path)
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
-        .spawn().map_err(|e| format!("{program}: {e}"))?;
+        .spawn().map_err(|e| format!("{label}: {e}"))?;
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let shown = crate::windows::wait_and_activate(&[&name, program], 10);
+    let stem = name.rsplit_once('.').map(|(b, _)| b.to_string()).unwrap_or_else(|| name.clone());
+    let shown = crate::windows::wait_and_activate(&[&name, &stem, window], 15);
     Ok(format!(
         "{} ouvert dans {label}{}{}",
         path.display(),

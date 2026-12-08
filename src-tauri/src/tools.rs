@@ -57,6 +57,21 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
             }),
         ),
         (
+            "chercher_fichier",
+            "Cherche un fichier par son NOM dans le dossier personnel (mots approchés : abréviations, fautes, \
+             mots collés). Donne PLUSIEURS variantes dans mots, en français ET en anglais, et des abréviations \
+             (ex: lettre de motivation -> 'lettre motivation letter motiv cover', CV -> 'cv curriculum resume'). \
+             Renvoie les meilleurs fichiers trouvés, du plus pertinent au moins pertinent.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "mots": { "type": "string", "description": "Mots et variantes séparés par des espaces" },
+                    "type": { "type": "string", "enum": ["document", "image", "video", "audio", "tout"] }
+                },
+                "required": ["mots", "type"]
+            }),
+        ),
+        (
             "trouver_dossier",
             "Cherche un dossier par son nom (approximatif : espaces, tirets, majuscules et accents ignorés) \
              dans le dossier personnel de l'utilisateur. À utiliser AVANT d'ouvrir un dossier dont \
@@ -155,13 +170,14 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
         ),
         (
             "ouvrir_fichier",
-            "Ouvre un fichier texte dans un éditeur (kwrite par défaut, ou kate). Si le fichier n'existe pas, \
-             l'éditeur l'ouvre vide et il sera créé quand l'utilisateur enregistre (Ctrl+S).",
+            "Ouvre un fichier. Documents (docx, odt, pdf, xlsx, pptx…) : onlyoffice si l'utilisateur le demande \
+             ou s'il parle de traitement de texte, sinon defaut (l'appli habituelle du fichier). Texte et code : \
+             kwrite (ou kate). Pour kwrite/kate, si le fichier n'existe pas il sera créé à l'enregistrement.",
             json!({
                 "type": "object",
                 "properties": {
                     "chemin": { "type": "string", "description": "Chemin du fichier (~/..., absolu, ou relatif au dossier courant)" },
-                    "application": { "type": "string", "enum": ["kwrite", "kate", "defaut"] }
+                    "application": { "type": "string", "enum": ["kwrite", "kate", "onlyoffice", "libreoffice", "defaut"] }
                 },
                 "required": ["chemin", "application"]
             }),
@@ -331,7 +347,7 @@ fn allowed(name: &str) -> bool {
     let p = crate::settings::get().permissions;
     match name {
         "infos_systeme" => true, // lecture seule, rien de sensible
-        "trouver_dossier" | "lister_dossier" | "ouvrir_dossier" | "ouvrir_terminal" | "ouvrir_fichier" => p.fichiers,
+        "chercher_fichier" | "trouver_dossier" | "lister_dossier" | "ouvrir_dossier" | "ouvrir_terminal" | "ouvrir_fichier" => p.fichiers,
         "lancer_app" | "ouvrir_url" | "volume" | "media" => p.applications,
         "chercher_paquet" | "installer_paquet" => p.installation,
         "taper_texte" | "touches" | "clic_souris" | "defiler" | "attendre" => p.clavier_souris,
@@ -355,6 +371,7 @@ fn describe(name: &str, args: &Value) -> String {
     let short = |t: String| if t.chars().count() > 60 { format!("{}…", t.chars().take(60).collect::<String>()) } else { t };
     match name {
         "infos_systeme" => "Regarde les infos du PC".into(),
+        "chercher_fichier" => format!("Cherche le fichier « {} »", s("mots")),
         "volume" => match s("action").as_str() {
             "regler" => format!("Volume à {} %", n("valeur")),
             "etat" => "Regarde le volume".into(),
@@ -411,6 +428,7 @@ fn execute_inner(name: &str, args: &Value) -> String {
     let b = |k: &str| args.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
     let result = match name {
         "infos_systeme" => Ok(crate::sysinfo::report()),
+        "chercher_fichier" => crate::files::search(&s("mots"), &s("type")),
         "volume" => crate::media::volume(&s("action"), args.get("valeur").and_then(|v| v.as_i64())),
         "media" => crate::media::media(&s("action")),
         "trouver_dossier" => trouver_dossier(&s("nom")),

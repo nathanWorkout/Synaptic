@@ -28,6 +28,11 @@ pub static MUTED: AtomicBool = AtomicBool::new(false);
 static LISTEN_NOW: AtomicBool = AtomicBool::new(false);
 /// Moment où l'assistant a fini de répondre pour la dernière fois.
 static LAST_REPLY: Mutex<Option<Instant>> = Mutex::new(None);
+/// Demandes enchaînées d'affilée sans redire « Synaptic » (garde-fou anti-boucle).
+static FOLLOW_UPS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+const MAX_FOLLOW_UPS: u32 = 3;
+/// Réponse de l'IA qui veut dire « ce n'était pas pour moi » : rien n'est dit ni affiché.
+const SILENT_REPLY: &str = "[silence]";
 
 fn idle_status() {
     if MUTED.load(Ordering::Relaxed) {
@@ -68,7 +73,7 @@ pub fn submit_text(text: String) -> Result<(), String> {
     if BUSY.swap(true, Ordering::SeqCst) {
         return Err("Une demande est déjà en cours.".into());
     }
-    std::thread::spawn(move || run_request(text));
+    std::thread::spawn(move || run_request(text, false));
     Ok(())
 }
 
@@ -77,11 +82,48 @@ fn is_noise(text: &str) -> bool {
     let t = text.trim();
     let n = crate::tools::normalize(t);
     let letters = n.chars().filter(|c| c.is_alphabetic()).count();
+    // `normalize` colle tout (plus d'espaces ni d'accents) : les motifs s'écrivent donc collés.
+    const HALLUCINATIONS: &[&str] = &[
+        "soustitr", "radiocanada", "amaraorg", "mercidavoirregarde", "mercidemavoirregarde",
+        "abonnezvous", "abonnetoi", "nouvellevideo", "cettevideo", "prochainevideo",
+    ];
+    // Bruit seulement s'ils sont SEULS (« mets de la musique » est une vraie demande).
+    const ALONE: &[&str] = &["musique", "applaudissements", "rires", "soupir", "merci", "mercibeaucoup"];
     letters < 2
         || (t.starts_with('[') || t.starts_with('(') || t.starts_with('*')) && t.len() < 40
-        || ["sous titres", "sous-titres", "merci d avoir regarde", "abonnez vous", "amara org", "musique"]
-            .iter()
-            .any(|h| n.contains(h) && letters < 60)
+        || HALLUCINATIONS.iter().any(|h| n.contains(h) && letters < 80)
+        || ALONE.contains(&n.as_str())
+}
+
+/// « Tais-toi », « chut », « stop »… (avec ou sans « Synaptic »).
+fn is_stop(text: &str) -> bool {
+    let n = crate::tools::normalize(text);
+    let rest = ["synaptique", "sinaptique", "synaptic", "sinaptic", "synaptik", "ok", "hey"]
+        .iter()
+        .fold(n.clone(), |acc, w| acc.replace(w, ""));
+    ["taistoi", "taisezvous", "tetais", "chut", "fermela", "laferme", "arretedeparler", "arretetoi", "taisoi"]
+        .iter()
+        .any(|w| rest.contains(w))
+        || ["stop", "arrete", "silence", "cestbon", "stopstop", "ftg"].contains(&rest.as_str())
+}
+
+/// Se tait et arrête d'écouter la suite : il faudra redire « Synaptic ».
+fn hush() {
+    tts::stop();
+    LISTEN_NOW.store(false, Ordering::Relaxed);
+    *LAST_REPLY.lock().unwrap() = None;
+    FOLLOW_UPS.store(0, Ordering::Relaxed);
+    println!("[Audio] « tais-toi » : silence");
+    status::push("info", "D'accord, je me tais", None, true);
+    idle_status();
+}
+
+/// La phrase a commencé pendant qu'il parlait (ou dans les 0,3 s après) : c'est presque toujours
+/// sa propre voix renvoyée par les haut-parleurs.
+fn started_during_reply(segment_len: usize) -> bool {
+    let Some(end) = *LAST_REPLY.lock().unwrap() else { return false };
+    let length = Duration::from_secs_f32(segment_len as f32 / 16000.0);
+    Instant::now().checked_sub(length).map_or(false, |start| start < end + Duration::from_millis(300))
 }
 
 fn in_follow_up() -> bool {
@@ -90,13 +132,33 @@ fn in_follow_up() -> bool {
 }
 
 /// Déroulé complet d'une demande (BUSY doit déjà être à true).
-fn run_request(text: String) {
+fn run_request(text: String, follow_up: bool) {
     LISTEN_NOW.store(false, Ordering::Relaxed);
-    status::push("user", &text, None, true);
     crate::guard::on_user_message(&text);
     status::set("thinking", "");
-    let reply = crate::llm::ask(&text);
+    if !follow_up {
+        status::push("user", &text, None, true);
+    }
+    // Phrase captée sans « Synaptic » : l'IA peut décider que ce n'était pas pour elle.
+    let question = if follow_up {
+        format!("(Phrase entendue sans « Synaptic », juste après ta réponse. Si ce n'est pas clairement une \
+                 demande ou une réponse qui t'est adressée — bruit, phrase coupée, quelqu'un qui parle à \
+                 quelqu'un d'autre — réponds exactement {SILENT_REPLY} et rien d'autre.)\n{text}")
+    } else {
+        text.clone()
+    };
+    let reply = crate::llm::ask(&question);
     println!("[{}] réponse: {:?}", crate::llm::provider_name(), reply);
+    if matches!(&reply, Ok(r) if r.trim().trim_matches('.') == SILENT_REPLY) {
+        println!("[Audio] pas pour moi : {text:?}");
+        *LAST_REPLY.lock().unwrap() = None; // fin de l'enchaînement
+        BUSY.store(false, Ordering::SeqCst);
+        idle_status();
+        return;
+    }
+    if follow_up {
+        status::push("user", &text, None, true);
+    }
     match reply {
         Ok(reply) => {
             status::push("assistant", &reply, None, true);
@@ -115,19 +177,37 @@ fn on_phrase(segment: Vec<f32>) {
 
     // Il parle : on n'écoute que « Synaptic » (localement) pour lui couper la parole.
     if tts::SPEAKING.load(Ordering::Relaxed) {
-        if local_on && wake::transcribe(&segment).map_or(false, |t| wake::contains_wake_word(&t)) {
-            tts::stop();
-            LISTEN_NOW.store(true, Ordering::Relaxed);
-            status::push("info", "Interrompu", None, true);
+        if local_on {
+            let local = wake::transcribe(&segment).unwrap_or_default();
+            if is_stop(&local) {
+                hush();
+            } else if wake::contains_wake_word(&local) {
+                tts::stop();
+                LISTEN_NOW.store(true, Ordering::Relaxed);
+                status::push("info", "Interrompu", None, true);
+            }
         }
         return;
     }
     if BUSY.load(Ordering::Relaxed) {
         return;
     }
+    // Commencée pendant qu'il parlait : sa propre voix, sauf « tais-toi » ou « Synaptic ».
+    if !LISTEN_NOW.load(Ordering::Relaxed) && started_during_reply(segment.len()) {
+        let local = if local_on { wake::transcribe(&segment).unwrap_or_default() } else { String::new() };
+        if is_stop(&local) {
+            hush();
+            return;
+        }
+        if !wake::contains_wake_word(&local) {
+            println!("[Audio] écho de sa propre voix ignoré : {local:?}");
+            return;
+        }
+    }
 
     let asked = LISTEN_NOW.load(Ordering::Relaxed);
-    let direct = asked || in_follow_up();
+    let follow_up = !asked && in_follow_up() && FOLLOW_UPS.load(Ordering::Relaxed) < MAX_FOLLOW_UPS;
+    let direct = asked || follow_up;
     // Fenêtre d'enchaînement : on vérifie quand même en local que c'est bien de la parole,
     // pour que la musique ou la télé ne déclenchent ni Groq ni l'IA.
     if !asked && direct && local_on {
@@ -162,16 +242,28 @@ fn on_phrase(segment: Vec<f32>) {
                 status::push("error", &format!("Transcription impossible : {e}"), None, false);
             }
             Ok(t) if is_noise(&t) => println!("[Audio] bruit ignoré : {t:?}"),
+            Ok(t) if is_stop(&t) && (direct || wake::contains_wake_word(&t)) => {
+                BUSY.store(false, Ordering::SeqCst);
+                hush();
+                return;
+            }
             Ok(t) if !direct && !wake::contains_wake_word(&t) => {
                 println!("[Audio] ignoré (pas de « Synaptic ») : {t:?}");
             }
-            Ok(t) if !direct && wake::only_wake_word(&t) => {
+            // « Synaptic » tout seul : il écoute la suite en silence (pas de « je t'écoute » parlé).
+            Ok(t) if wake::contains_wake_word(&t) && wake::only_wake_word(&t) => {
                 BUSY.store(false, Ordering::SeqCst);
                 listen_now();
                 return;
             }
             Ok(t) => {
-                run_request(t);
+                let called = asked || wake::contains_wake_word(&t);
+                if called {
+                    FOLLOW_UPS.store(0, Ordering::Relaxed);
+                } else {
+                    FOLLOW_UPS.fetch_add(1, Ordering::Relaxed);
+                }
+                run_request(t, !called);
                 return;
             }
         }
@@ -327,4 +419,26 @@ fn resample(mono: Vec<f32>, sample_rate: u32) -> Vec<f32> {
     let ratio = 16000.0 / sample_rate as f64;
     let new_len = (mono.len() as f64 * ratio) as usize;
     (0..new_len).map(|i| mono[((i as f64 / ratio) as usize).min(mono.len() - 1)]).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_noise, is_stop};
+
+    #[test]
+    fn bruit_et_silence() {
+        for t in ["Sous-titrage Société Radio-Canada", "Sous-titres réalisés par la communauté d'Amara.org",
+                  "Merci d'avoir regardé cette vidéo !", "[Musique]", "...", "Musique.", "Merci."] {
+            assert!(is_noise(t), "devrait être ignoré : {t}");
+        }
+        for t in ["Synaptic, mets de la musique", "ouvre mon dossier Dev", "oui", "merci pour l'info, ouvre Firefox"] {
+            assert!(!is_noise(t), "ne devrait pas être ignoré : {t}");
+        }
+        for t in ["Tais-toi", "Synaptic, tais-toi !", "Chut.", "Stop", "Arrête de parler", "Ferme-la", "Silence."] {
+            assert!(is_stop(t), "devrait le faire taire : {t}");
+        }
+        for t in ["Arrête la musique", "stoppe le minuteur", "mets pause", "ouvre Firefox"] {
+            assert!(!is_stop(t), "ne devrait pas le faire taire : {t}");
+        }
+    }
 }
