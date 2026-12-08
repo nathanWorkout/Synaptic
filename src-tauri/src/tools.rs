@@ -32,6 +32,31 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
             json!({ "type": "object", "properties": {} }),
         ),
         (
+            "volume",
+            "Règle le son de l'ordinateur. action = monter, baisser, regler (valeur = volume voulu de 0 à 100), \
+             couper, remettre, etat. Pour monter/baisser, valeur = de combien (10 par défaut).",
+            json!({
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["monter", "baisser", "regler", "couper", "remettre", "etat"] },
+                    "valeur": { "type": "integer" }
+                },
+                "required": ["action"]
+            }),
+        ),
+        (
+            "media",
+            "Contrôle le lecteur de musique ou de vidéo en cours (Deezer, Spotify, YouTube dans Firefox, VLC…) : \
+             pause, lecture, basculer, suivant, precedent, quoi (titre et artiste en cours).",
+            json!({
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["pause", "lecture", "basculer", "suivant", "precedent", "quoi"] }
+                },
+                "required": ["action"]
+            }),
+        ),
+        (
             "trouver_dossier",
             "Cherche un dossier par son nom (approximatif : espaces, tirets, majuscules et accents ignorés) \
              dans le dossier personnel de l'utilisateur. À utiliser AVANT d'ouvrir un dossier dont \
@@ -307,7 +332,7 @@ fn allowed(name: &str) -> bool {
     match name {
         "infos_systeme" => true, // lecture seule, rien de sensible
         "trouver_dossier" | "lister_dossier" | "ouvrir_dossier" | "ouvrir_terminal" | "ouvrir_fichier" => p.fichiers,
-        "lancer_app" | "ouvrir_url" => p.applications,
+        "lancer_app" | "ouvrir_url" | "volume" | "media" => p.applications,
         "chercher_paquet" | "installer_paquet" => p.installation,
         "taper_texte" | "touches" | "clic_souris" | "defiler" | "attendre" => p.clavier_souris,
         "lister_fenetres" | "fenetre" => p.fenetres,
@@ -330,6 +355,12 @@ fn describe(name: &str, args: &Value) -> String {
     let short = |t: String| if t.chars().count() > 60 { format!("{}…", t.chars().take(60).collect::<String>()) } else { t };
     match name {
         "infos_systeme" => "Regarde les infos du PC".into(),
+        "volume" => match s("action").as_str() {
+            "regler" => format!("Volume à {} %", n("valeur")),
+            "etat" => "Regarde le volume".into(),
+            a => format!("Son : {a}"),
+        },
+        "media" => format!("Lecture : {}", s("action")),
         "trouver_dossier" => format!("Cherche le dossier « {} »", s("nom")),
         "lister_dossier" => format!("Regarde le contenu de {}", s("chemin")),
         "ouvrir_dossier" => format!("Ouvre le dossier {}", s("chemin")),
@@ -380,6 +411,8 @@ fn execute_inner(name: &str, args: &Value) -> String {
     let b = |k: &str| args.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
     let result = match name {
         "infos_systeme" => Ok(crate::sysinfo::report()),
+        "volume" => crate::media::volume(&s("action"), args.get("valeur").and_then(|v| v.as_i64())),
+        "media" => crate::media::media(&s("action")),
         "trouver_dossier" => trouver_dossier(&s("nom")),
         "lister_dossier" => lister_dossier(&s("chemin")),
         "ouvrir_dossier" => ouvrir_dossier(&s("chemin")),

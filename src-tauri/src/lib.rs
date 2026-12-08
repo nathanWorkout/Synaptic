@@ -4,6 +4,7 @@ pub mod desktop;
 pub mod guard;
 pub mod input;
 pub mod llm;
+pub mod media;
 pub mod settings;
 pub mod status;
 pub mod sysinfo;
