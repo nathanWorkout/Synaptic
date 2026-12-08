@@ -107,12 +107,14 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
         ),
         (
             "ouvrir_terminal",
-            "Ouvre un terminal (Konsole) dans un dossier, éventuellement avec neovim ouvert sur ce dossier.",
+            "Ouvre un terminal (Konsole) dans un dossier, éventuellement avec neovim. Pour ouvrir UN FICHIER \
+             précis dans neovim, mets son chemin dans fichier (sinon neovim n'affiche que le dossier).",
             json!({
                 "type": "object",
                 "properties": {
-                    "chemin": { "type": "string" },
-                    "neovim": { "type": "boolean", "description": "true pour lancer neovim (nvim .) dans ce dossier" }
+                    "chemin": { "type": "string", "description": "Dossier" },
+                    "neovim": { "type": "boolean", "description": "true pour lancer neovim" },
+                    "fichier": { "type": "string", "description": "Fichier à ouvrir dans neovim (chemin complet)" }
                 },
                 "required": ["chemin", "neovim"]
             }),
@@ -444,7 +446,7 @@ fn execute_inner(name: &str, args: &Value) -> String {
         "trouver_dossier" => trouver_dossier(&s("nom")),
         "lister_dossier" => lister_dossier(&s("chemin")),
         "ouvrir_dossier" => ouvrir_dossier(&s("chemin")),
-        "ouvrir_terminal" => ouvrir_terminal(&s("chemin"), args.get("neovim").and_then(|v| v.as_bool()).unwrap_or(false)),
+        "ouvrir_terminal" => ouvrir_terminal(&s("chemin"), args.get("neovim").and_then(|v| v.as_bool()).unwrap_or(false), &s("fichier")),
         "ouvrir_url" => ouvrir_url(&s("url")),
         "lancer_app" => lancer_app(&s("nom")),
         "chercher_paquet" => chercher_paquet(&s("nom")),
@@ -593,7 +595,25 @@ fn ouvrir_dossier(chemin: &str) -> Result<String, String> {
     Ok(format!("ouvert: {}", p.display()))
 }
 
-fn ouvrir_terminal(chemin: &str, neovim: bool) -> Result<String, String> {
+fn ouvrir_terminal(chemin: &str, neovim: bool, fichier: &str) -> Result<String, String> {
+    // Un FICHIER donné (dans fichier, ou par erreur dans chemin) : neovim s'ouvre dessus, pas sur le dossier.
+    let expand = |c: &str| -> PathBuf {
+        let c = c.trim();
+        if let Some(rest) = c.strip_prefix("~/") { home().join(rest) }
+        else if Path::new(c).is_absolute() { PathBuf::from(c) }
+        else { current_dir().join(c) }
+    };
+    let file = [fichier, chemin]
+        .iter()
+        .filter(|c| !c.trim().is_empty())
+        .map(|c| expand(c))
+        .find(|p| p.is_file());
+    if let Some(file) = file {
+        let dir = file.parent().map(Path::to_path_buf).unwrap_or_else(home);
+        spawn_detached(Command::new("konsole").arg("--workdir").arg(&dir).args(["-e", "nvim"]).arg(&file))?;
+        set_current_dir(&dir);
+        return Ok(format!("{} ouvert dans neovim (terminal)", file.display()));
+    }
     let p = resolve(chemin)?;
     let mut cmd = Command::new("konsole");
     cmd.arg("--workdir").arg(&p);
@@ -602,7 +622,7 @@ fn ouvrir_terminal(chemin: &str, neovim: bool) -> Result<String, String> {
     }
     spawn_detached(&mut cmd)?;
     set_current_dir(&p);
-    Ok(format!("terminal ouvert dans {}{}", p.display(), if neovim { " avec neovim" } else { "" }))
+    Ok(format!("terminal ouvert dans {}{}", p.display(), if neovim { " avec neovim (sur le dossier)" } else { "" }))
 }
 
 fn ouvrir_url(url: &str) -> Result<String, String> {

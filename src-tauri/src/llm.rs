@@ -55,7 +55,9 @@ Mot d'activation:\n\
 « c'est quoi cette musique » -> media ; « monte le son », « mets le volume à 30 » -> volume. Ne lance pas d'appli pour ça.\n\
 - Fichiers : ne demande JAMAIS le nom complet d'un fichier, cherche-le toi-même avec chercher_fichier \
 (dossier, extension, mots, ou contenu pour chercher du texte dedans), puis ouvrir_fichier avec le chemin trouvé. \
-« Un fichier au hasard » : liste avec chercher_fichier et choisis-en un toi-même. « Newbin », « neo vim », \
+« Ouvre un fichier » veut dire UN fichier précis, jamais le dossier : pour l'ouvrir dans Neovim, \
+ouvrir_fichier avec application nvim et le chemin du fichier (pas ouvrir_terminal). « Un fichier au hasard » / \
+« celui que tu veux » : liste avec chercher_fichier et choisis-en un toi-même. « Newbin », « neo vim », \
 « nvim » = Neovim (application nvim). « Le kernel.c » : mots 'kernel', extension 'c'. Quand tu cites des fichiers \
 à voix haute, dis juste leur nom (kernel.c, mouse.c…), pas le chemin complet. Si un seul résultat est clairement le bon \
 (ou le plus récent parmi des versions du même document), ouvre-le directement ; sinon cite les 2-3 candidats \
