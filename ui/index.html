@@ -8,6 +8,7 @@
 </head>
 <body>
   <div id="transcription"></div>
+  <div id="keyboard" hidden><div class="keys"></div><small>Dictée · dis « fin de dictée »</small></div>
 
   <!-- Choix du « cerveau » : Gemini (gratuit) ou ChatGPT (OpenAI) -->
   <div id="provider-switch">
@@ -128,6 +129,7 @@
   <canvas id="wave"></canvas>
   <script type="module" src="line.js"></script>
   <script type="module" src="transcription.js"></script>
+  <script type="module" src="dictation.js"></script>
   <script type="module" src="provider.js"></script>
   <script type="module" src="settings.js"></script>
 </body>

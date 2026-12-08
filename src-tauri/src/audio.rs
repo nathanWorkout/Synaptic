@@ -51,6 +51,7 @@ pub fn start_dictation() {
     LISTEN_NOW.store(false, Ordering::Relaxed);
     *LAST_REPLY.lock().unwrap() = None;
     println!("[Dictée] début");
+    status::emit("dictation", true);
     // Arrêt automatique après un long silence.
     std::thread::spawn(|| loop {
         std::thread::sleep(Duration::from_secs(2));
@@ -68,6 +69,7 @@ pub fn start_dictation() {
 fn stop_dictation(message: &str) {
     if DICTATION.swap(false, Ordering::Relaxed) {
         println!("[Dictée] fin");
+        status::emit("dictation", false);
         crate::chime::play_always();
         status::push("info", message, None, true);
         idle_status();
@@ -115,6 +117,7 @@ fn dictate(segment: Vec<f32>, key: String) {
                 } else {
                     let typed = dictated_text(&t);
                     println!("[Dictée] {typed:?}");
+                    status::emit("dictation-typing", typed.chars().count());
                     if let Err(e) = crate::input::type_text(&typed, class.contains("konsole")) {
                         status::push("error", &format!("Dictée : {e}"), None, false);
                     } else {
@@ -165,6 +168,10 @@ pub fn listen_now() {
 pub fn submit_text(text: String) -> Result<(), String> {
     let text = text.trim().to_string();
     if text.is_empty() {
+        return Ok(());
+    }
+    if DICTATION.load(Ordering::Relaxed) && (ends_dictation(&text) || is_stop(&text)) {
+        stop_dictation("Dictée terminée");
         return Ok(());
     }
     if BUSY.swap(true, Ordering::SeqCst) {
