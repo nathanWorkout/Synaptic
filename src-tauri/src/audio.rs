@@ -134,6 +134,7 @@ fn in_follow_up() -> bool {
 /// Déroulé complet d'une demande (BUSY doit déjà être à true).
 fn run_request(text: String, follow_up: bool) {
     LISTEN_NOW.store(false, Ordering::Relaxed);
+    println!("[Demande] {text:?}");
     crate::guard::on_user_message(&text);
     status::set("thinking", "");
     if !follow_up {
@@ -145,6 +146,12 @@ fn run_request(text: String, follow_up: bool) {
     if let Some(r) = &routine {
         println!("[Routine] {}", r.nom);
     }
+    // Commandes simples (heure, date, volume, pause, suivant, micro) : traitées sur le PC, sans IA.
+    let local = if routine.is_none() { crate::local::handle(&text) } else { None };
+    if let Some(r) = &local {
+        println!("[Local] {text:?} -> {r:?}");
+        crate::llm::remember(&text, r);
+    }
     let question = if let Some(r) = &routine {
         crate::routines::instructions(r)
     } else if follow_up {
@@ -154,8 +161,12 @@ fn run_request(text: String, follow_up: bool) {
     } else {
         text.clone()
     };
-    let reply = crate::llm::ask(&question);
-    println!("[{}] réponse: {:?}", crate::llm::provider_name(), reply);
+    let reply = match &local {
+        Some(r) => Ok(r.clone()),
+        None => crate::llm::ask(&question),
+    };
+    let source = if local.is_some() { "Local, sans IA" } else { crate::llm::provider_name() };
+    println!("[{source}] réponse: {reply:?}");
     if matches!(&reply, Ok(r) if r.trim().trim_matches('.') == SILENT_REPLY) {
         println!("[Audio] pas pour moi : {text:?}");
         *LAST_REPLY.lock().unwrap() = None; // fin de l'enchaînement

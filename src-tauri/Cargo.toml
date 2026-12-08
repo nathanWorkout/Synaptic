@@ -1,6 +1,6 @@
 [package]
 name = "Synaptic"
-version = "0.1.12"
+version = "0.1.13"
 description = "Synaptic - AI Control Agent"
 authors = ["Nathan"]
 edition = "2021"

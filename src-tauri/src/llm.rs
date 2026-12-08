@@ -88,7 +88,7 @@ fn history_snapshot() -> Vec<(String, String)> {
     h.0.clone()
 }
 
-fn remember(question: &str, answer: &str) {
+pub fn remember(question: &str, answer: &str) {
     let mut h = HISTORY.lock().unwrap();
     h.0.push((question.to_string(), answer.to_string()));
     let excess = h.0.len().saturating_sub(HISTORY_TURNS);

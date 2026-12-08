@@ -6,6 +6,7 @@ pub mod files;
 pub mod guard;
 pub mod input;
 pub mod llm;
+pub mod local;
 pub mod media;
 pub mod routines;
 pub mod settings;
