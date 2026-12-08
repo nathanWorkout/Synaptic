@@ -5,6 +5,7 @@ pub mod deezer;
 pub mod echo;
 pub mod desktop;
 pub mod files;
+pub mod games;
 pub mod konsole;
 pub mod guard;
 pub mod input;

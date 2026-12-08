@@ -760,6 +760,10 @@ fn lancer_app(nom: &str) -> Result<String, String> {
     if target.is_empty() {
         return Err("nom vide".into());
     }
+    // Un jeu Steam installé : lancé directement (Steam s'ouvre tout seul si besoin).
+    if let Some(game) = crate::games::find(nom) {
+        return crate::games::launch(&game);
+    }
     let dirs = [
         PathBuf::from("/usr/share/applications"),
         PathBuf::from("/usr/local/share/applications"),

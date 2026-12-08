@@ -41,6 +41,11 @@ fn tokens(name: &str) -> Vec<String> {
     out.iter().map(|t| crate::tools::normalize(t)).filter(|t| !t.is_empty()).collect()
 }
 
+/// Presque le même mot (faute de transcription) : « hollownight » / « hollowknight ».
+pub(crate) fn close(a: &str, b: &str) -> bool {
+    a.chars().count() >= 5 && b.chars().count() >= 5 && distance(a, b) <= 2
+}
+
 fn distance(a: &str, b: &str) -> usize {
     let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     let mut prev: Vec<usize> = (0..=b.len()).collect();

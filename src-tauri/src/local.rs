@@ -54,6 +54,7 @@ enum Intent {
     Time,
     Date,
     MuteMic,
+    Game((String, String, bool)),
 }
 
 fn detect(raw: &str) -> Option<Intent> {
@@ -62,6 +63,15 @@ fn detect(raw: &str) -> Option<Intent> {
         return None; // phrase longue : sans doute une vraie demande pour l'IA
     }
 
+
+    // ---- jeu Steam installé : « lance celeste », « joue à celeste »
+    for verb in ["lance moi ", "lance ", "lancer ", "demarre ", "joue a ", "jouer a ", "on joue a ", "ouvre le jeu ", "lance le jeu "] {
+        if let Some(rest) = s.strip_prefix(verb) {
+            if let Some(g) = crate::games::find(rest) {
+                return Some(Intent::Game(g));
+            }
+        }
+    }
 
     let about_sound = has_any(&s, &["son", "volume", "audio"]);
     // ---- volume
@@ -170,6 +180,10 @@ pub fn handle(text: &str) -> Option<String> {
                 .unwrap_or_default();
             format!("On est le {d}.")
         }
+        Intent::Game(g) => match crate::games::launch(&g) {
+            Ok(_) => format!("Je lance {}.", g.0),
+            Err(e) => format!("Je n'arrive pas à lancer {} : {e}.", g.0),
+        },
         Intent::MuteMic => {
             crate::audio::set_muted(true);
             crate::status::emit("muted", true);
@@ -209,6 +223,7 @@ mod tests {
             Some(Intent::Time) => "heure",
             Some(Intent::Date) => "date",
             Some(Intent::MuteMic) => "micro",
+            Some(Intent::Game(_)) => "jeu",
             None => "ia",
         }
     }
