@@ -17,6 +17,7 @@ pub mod reminders;
 pub mod routines;
 pub mod screen;
 pub mod settings;
+pub mod shortcuts;
 pub mod status;
 pub mod sysinfo;
 pub mod visible;
@@ -53,6 +54,7 @@ fn get_state() -> serde_json::Value {
         "muted": audio::MUTED.load(Ordering::Relaxed),
         "version": env!("CARGO_PKG_VERSION"),
         "routines": routines::all(),
+        "shortcuts": shortcuts::all(),
         "memory": memory::all(),
     })
 }
@@ -75,6 +77,11 @@ fn set_key(name: String, value: String) -> Result<serde_json::Value, String> {
 #[tauri::command]
 fn forget_memory(index: usize) -> Result<Vec<String>, String> {
     memory::forget_index(index)
+}
+
+#[tauri::command]
+fn save_shortcuts(list: Vec<shortcuts::Shortcut>) -> Result<Vec<shortcuts::Shortcut>, String> {
+    shortcuts::save(list)
 }
 
 #[tauri::command]
@@ -267,7 +274,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_state, save_settings, set_key, set_muted, listen_now, stop_speaking, submit_text,
             preview_voice, new_conversation, set_autostart, download_wake_model, open_external,
-            check_update, install_update, save_routines, forget_memory
+            check_update, install_update, save_routines, forget_memory, save_shortcuts
         ])
         .setup({
             let running = running.clone();

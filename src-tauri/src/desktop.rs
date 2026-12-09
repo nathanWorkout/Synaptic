@@ -86,6 +86,18 @@ fn has_program(name: &str) -> bool {
     Command::new("which").arg(name).output().map_or(false, |o| o.status.success())
 }
 
+/// « okular » pour un PDF (d'après xdg-mime), vide si inconnu.
+fn default_app_for(path: &std::path::Path) -> String {
+    let mime = Command::new("xdg-mime").args(["query", "filetype"]).arg(path).output().ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+    if mime.is_empty() {
+        return String::new();
+    }
+    let desktop = Command::new("xdg-mime").args(["query", "default", &mime]).output().ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+    desktop.trim_end_matches(".desktop").rsplit('.').next().unwrap_or("").to_string()
+}
+
 pub fn open_file(chemin: &str, application: &str) -> Result<String, String> {
     let chemin = chemin.trim();
     let path = if let Some(rest) = chemin.strip_prefix("~/") {
@@ -123,7 +135,9 @@ pub fn open_file(chemin: &str, application: &str) -> Result<String, String> {
         .spawn().map_err(|e| format!("impossible de lancer {label} ({program} : {e})"))?;
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let stem = name.rsplit_once('.').map(|(b, _)| b.to_string()).unwrap_or_else(|| name.clone());
-    let shown = crate::windows::wait_and_activate(&[&name, &stem, window], 15);
+    // Appli par défaut : son nom aussi (Okular affiche souvent le titre interne du PDF, pas le fichier).
+    let default_app = if application == "defaut" { default_app_for(&path) } else { String::new() };
+    let shown = crate::windows::wait_and_activate(&[&name, &stem, window, &default_app], 15);
     Ok(format!(
         "{} ouvert dans {label}{}{}",
         path.display(),

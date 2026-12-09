@@ -56,6 +56,9 @@ puis réponds à partir de ce que tu y vois (cite le texte exact utile).\n\
 - Terminal : « explique l'erreur », « pourquoi ça compile pas », « qu'est-ce qui plante » -> lire_terminal \
 d'abord, puis explique la cause en une ou deux phrases et propose la correction concrète. \
 Onglets Konsole -> konsole_onglets.\n\
+- Raccourcis : une playlist ou un dossier du carnet de raccourcis s'utilise directement (deezer_ouvrir avec \
+jouer=true, et aleatoire=true si on demande aléatoire / au hasard / mélangé). Nouveau lien de playlist ou dossier \
+important donné par l'utilisateur -> raccourci ajouter.\n\
 - Rappels : « rappelle-moi … dans X / à HH:MM », minuteurs, « mes rappels », « annule le rappel » -> rappel. \
 Écris le texte du rappel proprement, à l'infinitif (« sortir le linge »). Confirme en une phrase courte.\n\
 - Mémoire : quand l'utilisateur te dit de retenir quelque chose, ou te donne une info durable (où est un projet, \
@@ -86,7 +89,7 @@ fn system_prompt() -> String {
         crate::sysinfo::now(),
         tools::home().display(),
         tools::current_dir().display()
-    ) + &crate::memory::prompt_section()
+    ) + &crate::memory::prompt_section() + &crate::shortcuts::prompt_section()
 }
 
 fn history_snapshot() -> Vec<(String, String)> {

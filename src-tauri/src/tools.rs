@@ -121,6 +121,33 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
             json!({ "type": "object", "properties": {} }),
         ),
         (
+            "capture_ecran",
+            "Prend une capture de la fenêtre active (zone=fenetre, par défaut), de l'écran actif (zone=ecran : \
+             « tout l'écran », « l'écran entier ») ou de tous les écrans (zone=tous : « les deux écrans »), la copie \
+             dans le presse-papiers et l'enregistre dans ~/Images/Captures d'écran. Pas pour décrire l'écran \
+             (ça, c'est regarder_ecran).",
+            json!({
+                "type": "object",
+                "properties": { "zone": { "type": "string", "enum": ["fenetre", "ecran", "tous"] } }
+            }),
+        ),
+        (
+            "raccourci",
+            "Carnet de raccourcis de l'utilisateur (dossiers, playlists Deezer, liens). ajouter : nom + type \
+             (dossier, playlist, lien) + valeur (chemin ou lien), quand il dit « retiens que ma playlist X c'est \
+             <lien> » ou « mon projet X est dans <dossier> ». supprimer : nom.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "enum": ["ajouter", "supprimer"] },
+                    "nom": { "type": "string" },
+                    "type": { "type": "string", "enum": ["dossier", "playlist", "lien"] },
+                    "valeur": { "type": "string" }
+                },
+                "required": ["action", "nom"]
+            }),
+        ),
+        (
             "memoriser",
             "Retient durablement un fait court sur l'utilisateur ou ses préférences (ex: « Nathan-OS est dans \
              ~/Dev/Nathan-OS », « préfère des réponses très courtes »). À utiliser quand l'utilisateur dit de \
@@ -151,7 +178,8 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
                 "type": "object",
                 "properties": {
                     "lien": { "type": "string" },
-                    "jouer": { "type": "boolean" }
+                    "jouer": { "type": "boolean" },
+                    "aleatoire": { "type": "boolean" }
                 },
                 "required": ["lien", "jouer"]
             }),
@@ -334,6 +362,7 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
             "Agit sur une fenêtre : la mettre au premier plan (activer), la fermer, la réduire, la basculer en \
              plein écran, maximiser, ou toujours au premier plan. 'nom' = morceau du nom de l'application ou \
              du titre (ex: 'firefox', 'discord', 'dolphin'), ou 'active' pour la fenêtre actuelle. \
+             action=fermer avec nom='tout' ferme toutes les fenêtres sauf Synaptic (« ferme tout »). \
              Avant de taper du texte dans une application, active sa fenêtre.",
             json!({
                 "type": "object",
@@ -454,7 +483,7 @@ pub fn definitions() -> Vec<(&'static str, &'static str, Value)> {
 fn allowed(name: &str) -> bool {
     let p = crate::settings::get().permissions;
     match name {
-        "infos_systeme" | "memoriser" | "oublier" | "rappel" => true,
+        "infos_systeme" | "memoriser" | "oublier" | "rappel" | "raccourci" => true,
         "dictee" => p.clavier_souris, // rien de sensible (secrets refusés)
         "chercher_fichier" | "trouver_dossier" | "lister_dossier" | "ouvrir_dossier" | "ouvrir_terminal" | "ouvrir_fichier" => p.fichiers,
         "lancer_app" | "ouvrir_url" | "volume" | "media" | "deezer_ouvrir" => p.applications,
@@ -462,7 +491,7 @@ fn allowed(name: &str) -> bool {
         "taper_texte" | "touches" | "clic_souris" | "defiler" | "attendre" => p.clavier_souris,
         "lister_fenetres" | "fenetre" => p.fenetres,
         "recherche_web" => p.recherche_web,
-        "regarder_ecran" => p.ecran,
+        "regarder_ecran" | "capture_ecran" => p.ecran,
         "lire_terminal" | "konsole_onglets" => p.terminal,
         n if n.starts_with("page_") => p.firefox,
         n if n.starts_with("app_") => p.bureau,
@@ -484,7 +513,9 @@ fn describe(name: &str, args: &Value) -> String {
         "infos_systeme" => "Regarde les infos du PC".into(),
         "memoriser" => format!("Retient « {} »", short(s("fait"))),
         "rappel" => format!("Rappel : {} {}", s("action"), short(s("texte"))),
+        "raccourci" => format!("Raccourci : {} « {} »", s("action"), s("nom")),
         "dictee" => "Lance la dictée".into(),
+        "capture_ecran" => match s("zone").as_str() { "ecran" => "Capture de l'écran".into(), "tous" => "Capture de tous les écrans".into(), _ => "Capture de la fenêtre".into() },
         "regarder_ecran" => if s("zone") == "fenetre" { "Regarde la fenêtre active".into() } else { "Regarde l'écran".into() },
         "lire_terminal" => "Lit le terminal".into(),
         "konsole_onglets" => format!("Onglets Konsole : {}", s("action")),
@@ -552,6 +583,8 @@ fn execute_inner(name: &str, args: &Value) -> String {
     let result = match name {
         "infos_systeme" => Ok(crate::sysinfo::report()),
         "memoriser" => crate::memory::add(&s("fait")),
+        "raccourci" => if s("action") == "supprimer" { crate::shortcuts::remove(&s("nom")) }
+            else { crate::shortcuts::add(&s("nom"), &s("type"), &s("valeur")) },
         "rappel" => match s("action").as_str() {
             "lister" => Ok(crate::reminders::list()),
             "annuler" => crate::reminders::cancel(&s("quoi")),
@@ -565,6 +598,7 @@ fn execute_inner(name: &str, args: &Value) -> String {
             }
         },
         "dictee" => { crate::audio::start_dictation(); Ok("dictée lancée : dis à l'utilisateur, très court, qu'il peut parler et dire « fin de dictée » pour arrêter".into()) }
+        "capture_ecran" => crate::screen::snapshot(&s("zone")),
         "regarder_ecran" => crate::screen::look(&s("question"), &s("zone")),
         "lire_terminal" => crate::konsole::read(args.get("lignes").and_then(|v| v.as_u64()).unwrap_or(80) as usize, &s("onglet")),
         "konsole_onglets" => crate::konsole::tabs(&s("action"), &s("dossier"), &s("nom")),
@@ -572,7 +606,7 @@ fn execute_inner(name: &str, args: &Value) -> String {
         "chercher_fichier" => crate::files::search(&s("mots"), &s("type"), &s("dossier"), &s("extension"), &s("contenu")),
         "volume" => crate::media::volume(&s("action"), args.get("valeur").and_then(|v| v.as_i64())),
         "media" => crate::media::media(&s("action")),
-        "deezer_ouvrir" => crate::deezer::open(&s("lien"), b("jouer")),
+        "deezer_ouvrir" => crate::deezer::open(&s("lien"), b("jouer"), b("aleatoire")),
         "trouver_dossier" => trouver_dossier(&s("nom")),
         "lister_dossier" => lister_dossier(&s("chemin")),
         "ouvrir_dossier" => ouvrir_dossier(&s("chemin")),
@@ -618,7 +652,8 @@ fn execute_inner(name: &str, args: &Value) -> String {
 
 /// Minuscules, sans accents, sans espaces/tirets/ponctuation : "Nathan-OS" == "nathan os".
 pub fn normalize(s: &str) -> String {
-    s.chars()
+    s.replace(['œ', 'Œ'], "oe").replace(['æ', 'Æ'], "ae")
+        .chars()
         .flat_map(|c| c.to_lowercase())
         .map(|c| match c {
             'à' | 'â' | 'ä' | 'á' => 'a',
@@ -644,6 +679,8 @@ pub(crate) fn resolve(chemin: &str) -> Result<PathBuf, String> {
     } else {
         current_dir().join(chemin)
     };
+    // « Nathan-OS » tout court : le dossier du carnet de raccourcis.
+    let p = if !p.exists() { crate::shortcuts::folder(chemin).unwrap_or(p) } else { p };
     let p = p.canonicalize().map_err(|_| format!("le dossier '{}' n'existe pas", p.display()))?;
     if !p.is_dir() {
         return Err(format!("'{}' n'est pas un dossier", p.display()));
@@ -662,6 +699,10 @@ pub(crate) fn trouver_dossier(nom: &str) -> Result<String, String> {
     let target = normalize(nom);
     if target.is_empty() {
         return Err("nom vide".into());
+    }
+    // Dossier du carnet de raccourcis : réponse immédiate.
+    if let Some(p) = crate::shortcuts::folder(nom) {
+        return Ok(p.display().to_string());
     }
     const SKIP: &[&str] = &["node_modules", "target", "venv", "__pycache__", "build", "dist"];
 

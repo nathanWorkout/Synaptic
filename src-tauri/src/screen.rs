@@ -100,6 +100,43 @@ fn ask_gemini(image: &str, question: &str) -> Result<String, String> {
     Some(text.trim().to_string()).filter(|s| !s.is_empty()).ok_or_else(|| "Gemini : description vide".into())
 }
 
+/// « Prends une capture d'écran » : zone "fenetre" (fenêtre active), "ecran" (l'écran où est la souris)
+/// ou "tous" (tous les écrans). Copiée dans le presse-papiers et enregistrée dans ~/Images/Captures d'écran.
+pub fn snapshot(zone: &str) -> Result<String, String> {
+    let pictures = Command::new("xdg-user-dir").arg("PICTURES").output().ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|p| !p.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| crate::tools::home().join("Images"));
+    let dir = pictures.join("Captures d'écran");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let stamp = Command::new("date").arg("+%Y-%m-%d %H-%M-%S").output().ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+    let png = dir.join(format!("Capture {stamp}.png"));
+    let flag = match zone { "tous" => "-f", "ecran" => "-m", _ => "-a" };
+    Command::new("spectacle")
+        .args([flag, "-b", "-n", "-o"])
+        .arg(&png)
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .status()
+        .map_err(|e| format!("spectacle introuvable : {e}"))?;
+    let end = Instant::now() + Duration::from_secs(6);
+    while std::fs::metadata(&png).map(|m| m.len() == 0).unwrap_or(true) {
+        if Instant::now() > end {
+            return Err("la capture d'écran a échoué".into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_millis(200)); // fin d'écriture
+    let file = std::fs::File::open(&png).map_err(|e| e.to_string())?;
+    // wl-copy reste en arrière-plan pour « tenir » le presse-papiers.
+    Command::new("wl-copy").args(["--type", "image/png"])
+        .stdin(file).stdout(Stdio::null()).stderr(Stdio::null())
+        .status()
+        .map_err(|e| format!("wl-copy introuvable : {e}"))?;
+    Ok(format!("capture copiée dans le presse-papiers et enregistrée : {}", png.display()))
+}
+
 /// zone : "ecran" (tout) ou "fenetre" (la fenêtre active).
 pub fn look(question: &str, zone: &str) -> Result<String, String> {
     let image = capture(zone == "fenetre")?;

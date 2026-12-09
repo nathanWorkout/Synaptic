@@ -80,6 +80,7 @@ function render() {
     renderCost();
     renderHistory();
     renderRoutines();
+    renderShortcuts();
     renderMemory();
     renderCorner();
 }
@@ -100,12 +101,69 @@ function renderMemory() {
     $('memory-empty').hidden = (S.memory || []).length > 0;
 }
 
+// ---------- raccourcis ----------
+let shortcutTimer = null;
+function saveShortcuts() {
+    clearTimeout(shortcutTimer);
+    shortcutTimer = setTimeout(async () => {
+        try { await invoke('save_shortcuts', { list: S.shortcuts.filter(r => r.nom.trim()) }); note('Raccourcis enregistrés'); }
+        catch (err) { note('⚠ ' + err); }
+    }, 600);
+}
+
+const SHORTCUT_HINT = { dossier: '~/Dev/Nathan-OS', playlist: 'https://www.deezer.com/fr/playlist/…', lien: 'https://…' };
+
+function renderShortcuts() {
+    const box = $('shortcuts');
+    box.replaceChildren();
+    S.shortcuts = S.shortcuts || [];
+    S.shortcuts.forEach((r, i) => {
+        const row = document.createElement('div');
+        row.className = 'routine';
+        row.innerHTML = `
+            <div class="routine-top">
+                <input type="text" class="sc-name" spellcheck="false" placeholder="Nom (ex : jeux vidéo)">
+                <select><option value="dossier">Dossier</option><option value="playlist">Playlist Deezer</option><option value="lien">Lien</option></select>
+                <button class="btn del" type="button">Supprimer</button>
+            </div>
+            <input type="text" class="sc-value" spellcheck="false">`;
+        const name = row.querySelector('.sc-name'), kind = row.querySelector('select'), value = row.querySelector('.sc-value');
+        name.value = r.nom;
+        kind.value = r.type;
+        value.value = r.valeur;
+        value.placeholder = SHORTCUT_HINT[r.type] || '';
+        name.addEventListener('input', () => { r.nom = name.value; saveShortcuts(); });
+        kind.addEventListener('change', () => { r.type = kind.value; value.placeholder = SHORTCUT_HINT[r.type]; saveShortcuts(); });
+        value.addEventListener('input', () => { r.valeur = value.value; saveShortcuts(); });
+        const del = row.querySelector('.del');
+        del.addEventListener('click', () => {
+            if (del.dataset.confirm !== '1') { del.dataset.confirm = '1'; del.textContent = 'Confirmer'; return; }
+            S.shortcuts.splice(i, 1);
+            renderShortcuts();
+            saveShortcuts();
+        });
+        box.appendChild(row);
+    });
+    $('shortcuts-empty').textContent = S.shortcuts.length ? '' : 'Aucun raccourci pour l\'instant.';
+}
+
+$('shortcut-add').addEventListener('click', () => {
+    S.shortcuts.push({ nom: '', type: 'playlist', valeur: '' });
+    renderShortcuts();
+    const inputs = $('shortcuts').querySelectorAll('.sc-name');
+    inputs[inputs.length - 1]?.focus();
+});
+
+// Raccourci ajouté à la voix : on recharge la liste, sauf pendant qu'on tape dedans.
+listen('shortcuts', e => { if (!S || $('shortcuts').contains(document.activeElement)) return; S.shortcuts = e.payload; renderShortcuts(); });
+
 // ---------- routines ----------
 let routineTimer = null;
 function saveRoutines() {
     clearTimeout(routineTimer);
     routineTimer = setTimeout(async () => {
-        try { S.routines = await invoke('save_routines', { list: S.routines.filter(r => r.nom.trim()) }); note('Routines enregistrées'); }
+        // On garde nos objets (les champs affichés y sont liés) : seule une copie nettoyée part au disque.
+        try { await invoke('save_routines', { list: S.routines.filter(r => r.nom.trim()) }); note('Routines enregistrées'); }
         catch (err) { note('⚠ ' + err); }
     }, 600);
 }

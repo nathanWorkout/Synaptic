@@ -41,6 +41,12 @@ fn announce(progress: f32, detail: &str) {
 
 /// Le mot d'activation, tel que Whisper peut l'écrire : Synaptic, sinaptique, synaptik…
 pub fn contains_wake_word(text: &str) -> bool {
+    // « [Synaptic] », « *Synaptic* » : hallucination du modèle sur du bruit (il « entend » le mot
+    // qu'on lui donne en exemple), pas quelqu'un qui l'appelle.
+    let t = text.trim().trim_end_matches(['.', '!', '?', ' ']);
+    if (t.starts_with('[') && t.ends_with(']')) || (t.starts_with('*') && t.ends_with('*')) || (t.starts_with('(') && t.ends_with(')')) {
+        return false;
+    }
     let n = crate::tools::normalize(text);
     ["naptic", "naptiq", "naptik", "naptyc", "napsic", "naptix"].iter().any(|w| n.contains(w))
 }
@@ -158,6 +164,12 @@ pub fn transcribe(samples: &[f32]) -> Option<String> {
     if audio.len() < 16_000 {
         audio.resize(16_000 + 1600, 0.0);
     }
+    // Whisper analyse d'office une fenêtre de 30 s : on la réduit à la durée réelle (+1 s),
+    // plusieurs fois plus rapide sur des phrases courtes.
+    let secs = audio.len() as f32 / 16_000.0;
+    params.set_audio_ctx((((secs + 1.0) * 50.0) as i32).clamp(128, 1500));
+    // Coupe les boucles d'hallucination (« Keller et Thiel Keller et Thiel… ») qui coûtent 1 s de plus.
+    params.set_max_tokens(64);
     state.full(params, &audio).ok()?;
     let text: String = state
         .as_iter()
@@ -165,4 +177,34 @@ pub fn transcribe(samples: &[f32]) -> Option<String> {
         .collect::<Vec<_>>()
         .join(" ");
     Some(text.trim().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn mot_d_activation() {
+        assert!(super::contains_wake_word("Synaptic, quelle heure est-il ?"));
+        assert!(super::contains_wake_word("synaptique"));
+        assert!(!super::contains_wake_word("[Synaptic]"));
+        assert!(!super::contains_wake_word("*Synaptic*"));
+        assert!(!super::contains_wake_word("Je crois que c'est pas ça."));
+    }
+}
+
+#[cfg(test)]
+mod perf {
+    /// cargo test --release --lib perf -- --ignored --nocapture  (WAKE_CLIP=fichier.wav, 16 kHz mono s16)
+    #[test]
+    #[ignore]
+    fn vitesse_locale() {
+        let clip = std::env::var("WAKE_CLIP").unwrap();
+        let bytes = std::fs::read(clip).unwrap();
+        let samples: Vec<f32> = bytes[44..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0).collect();
+        super::load(&super::model_path());
+        for _ in 0..1 {
+            let t = std::time::Instant::now();
+            let text = super::transcribe(&samples);
+            println!("{:.1} s d'audio -> {} ms : {:?}", samples.len() as f32 / 16000.0, t.elapsed().as_millis(), text);
+        }
+    }
 }

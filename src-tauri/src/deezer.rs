@@ -45,6 +45,24 @@ fn mpris(prop: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Mode aléatoire de Deezer (MPRIS « Shuffle »).
+fn set_shuffle(on: bool) {
+    Command::new("gdbus")
+        .args(["call", "--session", "--dest", MPRIS, "--object-path", "/org/mpris/MediaPlayer2", "--method",
+               "org.freedesktop.DBus.Properties.Set", "org.mpris.MediaPlayer2.Player", "Shuffle",
+               if on { "<true>" } else { "<false>" }])
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .status().ok();
+}
+
+fn next() {
+    Command::new("gdbus")
+        .args(["call", "--session", "--dest", MPRIS, "--object-path", "/org/mpris/MediaPlayer2", "--method",
+               "org.mpris.MediaPlayer2.Player.Next"])
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .status().ok();
+}
+
 fn playing() -> bool {
     mpris("PlaybackStatus").contains("Playing")
 }
@@ -85,7 +103,8 @@ for j in range(H):
         bw, bh = max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
         cy = (min(ys) + max(ys)) / 2
         # Le gros bouton ▶ de la page : rond, assez grand, pas dans la barre de lecture du bas.
-        if len(pts) >= 120 and 0.7 < bw / bh < 1.4 and cy < H * 0.8:
+        # Taille d'un bouton (≈ 48 px) : pas une pochette violette (« Coups de cœur »).
+        if len(pts) >= 120 and 14 <= bw <= 45 and 0.7 < bw / bh < 1.4 and cy < H * 0.8:
             if best is None or len(pts) > best[0]:
                 best = (len(pts), (min(xs) + max(xs)) / 2, cy)
 if best:
@@ -115,12 +134,15 @@ fn click_at(x: i64, y: i64) -> Result<(), String> {
     crate::input::click("gauche", false).map(|_| ())
 }
 
-fn press_play() -> Result<(), String> {
-    let id = Command::new("kdotool").args(["search", "--class", "deezer"]).output()
+fn window_id() -> Option<String> {
+    Command::new("kdotool").args(["search", "--class", "deezer"]).output()
         .ok()
         .and_then(|o| String::from_utf8_lossy(&o.stdout).lines().last().map(String::from))
         .filter(|s| !s.is_empty())
-        .ok_or("fenêtre Deezer introuvable")?;
+}
+
+fn press_play() -> Result<(), String> {
+    let id = window_id().ok_or("fenêtre Deezer introuvable")?;
     crate::windows::activate_id(&id)?;
     std::thread::sleep(Duration::from_millis(700));
     let geo = String::from_utf8_lossy(&Command::new("kdotool").args(["getwindowgeometry", &id]).output()
@@ -148,32 +170,54 @@ fn press_play() -> Result<(), String> {
     click_at(x, y)
 }
 
-pub fn open(lien: &str, jouer: bool) -> Result<String, String> {
+pub fn open(lien: &str, jouer: bool, aleatoire: bool) -> Result<String, String> {
     let link = to_app_link(lien)?;
     let before = title();
-    Command::new("xdg-open").arg(&link)
+    let was_running = !mpris("PlaybackStatus").is_empty();
+    let send = || Command::new("xdg-open").arg(&link)
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
-        .spawn().map_err(|e| format!("Deezer : {e}"))?;
+        .spawn().map(|_| ()).map_err(|e| format!("Deezer : {e}"));
+    send()?;
+    if !was_running {
+        // Appli fermée : elle démarre (jusqu'à ~20 s) mais ignore le lien au démarrage
+        // (elle s'ouvre sur l'accueil) : une fois prête, on lui renvoie le lien.
+        for _ in 0..40 {
+            if !mpris("PlaybackStatus").is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        std::thread::sleep(Duration::from_secs(4));
+        send()?;
+    }
     if !jouer {
         return Ok("ouvert dans Deezer".into());
     }
-    // Appli fermée : elle démarre (jusqu'à ~20 s), puis la page doit se charger.
-    for _ in 0..40 {
-        if !mpris("PlaybackStatus").is_empty() {
+    // La fenêtre peut être cachée dans la barre système : le lien la fait réapparaître.
+    for _ in 0..16 {
+        if window_id().is_some() {
             break;
         }
         std::thread::sleep(Duration::from_millis(500));
     }
-    std::thread::sleep(Duration::from_secs(3));
-    for attempt in 0..2 {
+    std::thread::sleep(Duration::from_secs(3)); // chargement de la page
+    set_shuffle(aleatoire);
+    let mode = if aleatoire { " en aléatoire" } else { "" };
+    for attempt in 0..3 {
         match press_play() {
             Ok(()) => {
                 std::thread::sleep(Duration::from_secs(2));
                 if playing() && title() != before {
-                    return Ok(format!("lancé dans Deezer : « {} »", title()));
+                    if aleatoire {
+                        // Le bouton ▶ part du premier titre : on saute à un titre au hasard.
+                        set_shuffle(true);
+                        next();
+                        std::thread::sleep(Duration::from_millis(1200));
+                    }
+                    return Ok(format!("lancé dans Deezer{mode} : « {} »", title()));
                 }
             }
-            Err(e) if attempt == 1 => return Ok(format!("ouvert dans Deezer, mais lecture non lancée ({e}) : appuie sur ▶")),
+            Err(e) if attempt == 2 => return Ok(format!("ouvert dans Deezer, mais lecture non lancée ({e}) : appuie sur ▶")),
             Err(_) => {}
         }
         std::thread::sleep(Duration::from_secs(2));

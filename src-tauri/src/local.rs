@@ -56,6 +56,9 @@ enum Intent {
     MuteMic,
     Game((String, String, bool)),
     Timer(u64),
+    CloseAll,
+    Screenshot(&'static str),
+    Playlist(crate::shortcuts::Shortcut, bool),
     Dictation,
 }
 
@@ -87,6 +90,19 @@ fn duration(s: &str) -> Option<u64> {
 
 fn detect(raw: &str) -> Option<Intent> {
     let s = strip_fillers(&simplify(raw));
+    // ---- playlist du carnet : « ouvre la playlist jeux vidéo sur deezer et lance-la en aléatoire »
+    if s.contains("playlist") && !has_any(&s, &["retiens", "ajoute", "enregistre", "supprime", "c est"]) {
+        let after = s.split("playlist").nth(1).unwrap_or("");
+        const DROP: &[&str] = &["sur", "dans", "deezer", "en", "mode", "aleatoire", "et", "lance", "la", "le", "mets",
+            "joue", "ouvre", "moi", "au", "hasard", "melange", "melangee", "shuffle", "de", "ma", "mon", "s", "il", "te", "plait"];
+        let name: Vec<&str> = after.split(' ').filter(|w| !w.is_empty() && !DROP.contains(w)).collect();
+        if !name.is_empty() {
+            if let Some(p) = crate::shortcuts::find(&name.join(" "), Some("playlist")) {
+                let shuffle = has_any(&s, &["aleatoire", "hasard", "melange", "shuffle"]);
+                return Some(Intent::Playlist(p, shuffle));
+            }
+        }
+    }
     if s.is_empty() || s.split(' ').count() > 9 {
         return None; // phrase longue : sans doute une vraie demande pour l'IA
     }
@@ -113,6 +129,24 @@ fn detect(raw: &str) -> Option<Intent> {
         }
     }
 
+    // ---- « prends une capture d'écran », « fais un screen » (pas « regarde mon écran »)
+    if (s.contains("capture") || has_any(&s, &["screen", "screenshot", "screene", "skrine", "screenshoot"]))
+        && !has_any(&s, &["regarde", "lis", "decris", "quoi", "qu", "explique", "analyse", "dis"])
+    {
+        // Par défaut la fenêtre active ; l'écran entier seulement si on le demande.
+        // « tout l'écran » : l'écran où tu es ; « les deux écrans » : tout le bureau.
+        let zone = if has_any(&s, &["ecrans", "bureau"]) || s.contains("deux ecran") { "tous" }
+            else if s.contains("ecran entier") || s.contains("tout l ecran") || s.contains("plein ecran") { "ecran" }
+            else { "fenetre" };
+        return Some(Intent::Screenshot(zone));
+    }
+    // ---- « ferme tout », « ferme toutes les applis / fenêtres »
+    if has_any(&s, &["ferme", "fermer", "quitte"]) && !has_any(&s, &["onglet", "onglets"])
+        && (s.ends_with(" tout") || s.contains(" tout sauf") || has_any(&s, &["toutes", "tous"])
+            && has_any(&s, &["applis", "applications", "fenetres", "programmes", "logiciels", "apps"]))
+    {
+        return Some(Intent::CloseAll);
+    }
     let about_sound = has_any(&s, &["son", "volume", "audio"]);
     // ---- volume
     if about_sound || has_any(&s, &["fort"]) {
@@ -224,6 +258,22 @@ pub fn handle(text: &str) -> Option<String> {
             Ok(_) => format!("Je lance {}.", g.0),
             Err(e) => format!("Je n'arrive pas à lancer {} : {e}.", g.0),
         },
+        Intent::Playlist(p, shuffle) => match crate::deezer::open(&p.valeur, true, shuffle) {
+            Ok(r) if r.starts_with("lancé") => format!("Playlist {}{} lancée.", p.nom, if shuffle { " en aléatoire" } else { "" }),
+            Ok(r) => spoken(r, ""),
+            Err(e) => format!("Je n'arrive pas à ouvrir la playlist {} : {e}.", p.nom),
+        },
+        Intent::Screenshot(_) if !crate::settings::get().permissions.ecran =>
+            "Les captures d'écran sont désactivées dans les Réglages, section Autorisations.".into(),
+        Intent::Screenshot(zone) => match crate::screen::snapshot(zone) {
+            Ok(_) => "Capture copiée dans le presse-papiers.".into(),
+            Err(e) => format!("La capture n'a pas marché : {e}."),
+        },
+        Intent::CloseAll => match crate::windows::close_all() {
+            Ok(r) if r.starts_with("aucune") => "Il n'y a rien à fermer.".into(),
+            Ok(_) => "J'ai tout fermé.".into(),
+            Err(e) => format!("Je n'arrive pas à fermer les fenêtres : {e}."),
+        },
         Intent::Timer(secs) => match crate::reminders::add("", Some(secs), None) {
             Ok(_) => format!("Minuteur de {} lancé.", crate::reminders::delay_text(secs)),
             Err(e) => format!("Je n'ai pas pu lancer le minuteur : {e}."),
@@ -273,6 +323,11 @@ mod tests {
             Some(Intent::MuteMic) => "micro",
             Some(Intent::Game(_)) => "jeu",
             Some(Intent::Timer(_)) => "minuteur",
+            Some(Intent::CloseAll) => "fermer tout",
+            Some(Intent::Screenshot("tous")) => "capture tous",
+            Some(Intent::Screenshot("ecran")) => "capture ecran",
+            Some(Intent::Screenshot(_)) => "capture fenetre",
+            Some(Intent::Playlist(..)) => "playlist",
             Some(Intent::Dictation) => "dictee",
             None => "ia",
         }
@@ -302,6 +357,20 @@ mod tests {
             ("lance un minuteur d'une demi-heure", "minuteur"),
             ("Écris ce que je dis.", "dictee"),
             ("mode dictée", "dictee"),
+            ("Prends une capture d'écran.", "capture fenetre"),
+            ("fais un screen", "capture fenetre"),
+            ("fais une capture de la fenêtre", "capture fenetre"),
+            ("screenshot de l'écran entier", "capture ecran"),
+            ("capture de tout l'écran", "capture ecran"),
+            ("fais une capture des deux écrans", "capture tous"),
+            ("capture de tous les écrans", "capture tous"),
+            ("regarde mon écran et dis-moi ce que tu vois", "ia"),
+            ("Ferme tout.", "fermer tout"),
+            ("ferme toutes les applis", "fermer tout"),
+            ("Ferme toutes les fenêtres sauf Synaptic", "fermer tout"),
+            ("ferme tout sauf toi", "fermer tout"),
+            ("ferme Firefox", "ia"),
+            ("ferme tous les onglets", "ia"),
             ("annule le minuteur", "ia"),
             ("rappelle-moi dans 20 minutes de sortir le linge", "ia"),
         ];

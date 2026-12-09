@@ -76,8 +76,40 @@ fn find(name: &str) -> Result<Vec<Window>, String> {
         .collect())
 }
 
+/// Fenêtres que « ferme tout » fermerait : toutes, sauf Synaptic.
+fn all_but_synaptic() -> Result<Vec<Window>, String> {
+    Ok(all_windows()?.into_iter().filter(|w| !crate::tools::normalize(&w.class).contains("synaptic")).collect())
+}
+
+/// « Ferme tout » : chaque fenêtre reçoit la même demande que le clic sur ×
+/// (une appli avec du travail non enregistré peut encore demander de sauvegarder).
+pub fn close_all() -> Result<String, String> {
+    let windows = all_but_synaptic()?;
+    if windows.is_empty() {
+        return Ok("aucune fenêtre à fermer".into());
+    }
+    let mut closed = Vec::new();
+    for w in &windows {
+        if kdotool(&["windowclose", &w.id]).is_ok() {
+            closed.push(w.class.rsplit('.').next().unwrap_or(&w.class).to_string());
+        }
+    }
+    closed.dedup();
+    Ok(format!("{} fenêtre(s) fermée(s) : {}", closed.len(), closed.join(", ")))
+}
+
+/// « tout », « toutes les applis »… : le nom donné veut dire « toutes les fenêtres ».
+fn means_all(name: &str) -> bool {
+    let n = crate::tools::normalize(name);
+    ["tout", "toutes", "tous", "all"].iter().any(|w| n == *w)
+        || ((n.starts_with("tout") || n.starts_with("tous")) && ["appli", "application", "fenetre", "programme", "logiciel", "app"].iter().any(|w| n.contains(w)))
+}
+
 /// action : activer, fermer, reduire, plein_ecran, maximiser, toujours_devant.
 pub fn act(action: &str, name: &str) -> Result<String, String> {
+    if action == "fermer" && means_all(name) {
+        return close_all();
+    }
     let matches = find(name)?;
     let Some(first) = matches.first() else {
         return Err(format!("aucune fenêtre ne correspond à '{name}'. Fenêtres ouvertes:\n{}", list()?));
@@ -105,6 +137,23 @@ pub fn act(action: &str, name: &str) -> Result<String, String> {
 /// Attend (jusqu'à `secs` secondes) qu'une fenêtre correspondant à l'un des `names` existe,
 /// puis la met au premier plan. Renvoie son libellé.
 pub fn wait_and_activate(names: &[&str], secs: u64) -> Option<String> {
+    // On ne fait pas attendre la réponse plus de 4 s : si la fenêtre tarde (appli lente à démarrer,
+    // titre inattendu), on continue à la guetter en arrière-plan pour la mettre au premier plan.
+    const BLOCKING: u64 = 4;
+    if let Some(found) = wait_for(names, secs.min(BLOCKING)) {
+        return Some(found);
+    }
+    if secs > BLOCKING {
+        let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+        std::thread::spawn(move || {
+            let refs: Vec<&str> = names.iter().map(|n| n.as_str()).collect();
+            wait_for(&refs, secs - BLOCKING);
+        });
+    }
+    None
+}
+
+fn wait_for(names: &[&str], secs: u64) -> Option<String> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs);
     loop {
         for name in names {
@@ -140,4 +189,17 @@ pub fn target(name: Option<&str>) -> Result<(String, u32, String), String> {
 
 pub fn activate_id(id: &str) -> Result<(), String> {
     kdotool(&["windowactivate", id]).map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn tout() {
+        for n in ["tout", "Tout", "toutes les applis", "toutes les fenêtres", "tous les programmes"] {
+            assert!(super::means_all(n), "{n}");
+        }
+        for n in ["firefox", "dolphin", "active", "toutou"] {
+            assert!(!super::means_all(n), "{n}");
+        }
+    }
 }
